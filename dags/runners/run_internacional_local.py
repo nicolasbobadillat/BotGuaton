@@ -7,8 +7,6 @@ from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver import ActionChains
 
 # Setup Logging
@@ -50,8 +48,6 @@ def scrape_internacional_local():
         url = "https://beneficios.internacional.cl/categoria/seccioneshome/restaurantes"
         logger.info(f"Navegando a {url}...")
         driver.get(url)
-        
-        wait = WebDriverWait(driver, 20)
         time.sleep(5)
         
         card_xpath = "//div[contains(@class, 'product-item')]"
@@ -144,9 +140,12 @@ def scrape_internacional_local():
                 time.sleep(1)
             except Exception as e:
                 logger.error(f"Error en card {i}: {e}")
-                try: ActionChains(driver).send_keys('\ue00c').perform()
-                except: pass
+                try:
+                    ActionChains(driver).send_keys('\ue00c').perform()
+                except Exception:
+                    pass
 
+        os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
         with open(OUTPUT_FILE, 'w', encoding='utf-8') as f:
             json.dump(all_items, f, indent=4, ensure_ascii=False)
         logger.info(f"✅ Guardados {len(all_items)} productos.")

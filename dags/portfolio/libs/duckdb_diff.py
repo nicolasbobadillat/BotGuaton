@@ -7,9 +7,7 @@ scrapers regenerating offer_id across runs.
 
 Business key: (bank_id, restaurant_id, card_type_id, location_id, valid_days_norm)
 """
-import json
 import os
-import re
 from datetime import datetime, timezone
 
 import duckdb
@@ -223,61 +221,72 @@ def compute_duckdb_diff(
         """, [diff_date, run_id]).fetchone()[0]
         
         # ── POST-PROCESSING: Collapse pure card_type_id changes into 'changed' ──
-        con.execute(f"""
+        con.execute("""
             INSERT INTO diff_offers (
                 diff_date, run_id, diff_type, offer_id,
                 restaurant_id, bank_id, card_type_id, location_id,
                 valid_days, discount_pct, discount_cap,
-                prev_card_type_id, churn_type
+                prev_card_type_id, business_key, churn_type
             )
-            SELECT
+            SELECT DISTINCT ON (a.offer_id)
                 a.diff_date, a.run_id, 'changed', a.offer_id,
                 a.restaurant_id, a.bank_id, a.card_type_id, a.location_id,
                 a.valid_days, a.discount_pct, a.discount_cap,
                 r.card_type_id AS prev_card_type_id,
+                a.business_key,
                 'card_type_migration'
             FROM diff_offers a
-            JOIN diff_offers r ON a.diff_date = r.diff_date 
+            JOIN diff_offers r ON a.diff_date = r.diff_date
+                               AND a.run_id = r.run_id
                                AND a.restaurant_id = r.restaurant_id
                                AND a.bank_id = r.bank_id
                                AND a.location_id = r.location_id
                                AND a.discount_pct IS NOT DISTINCT FROM r.discount_pct
                                AND UPPER(TRIM(COALESCE(a.valid_days,''))) = UPPER(TRIM(COALESCE(r.valid_days,'')))
-            WHERE a.diff_type = 'added' 
+            WHERE a.diff_type = 'added'
               AND r.diff_type = 'removed'
               AND a.diff_date = CAST(? AS DATE)
-        """, [diff_date])
-        
+              AND a.run_id = ?
+            ORDER BY a.offer_id
+        """, [diff_date, run_id])
+
         # Delete the paired components
-        con.execute(f"""
+        con.execute("""
             DELETE FROM diff_offers
             WHERE diff_date = CAST(? AS DATE)
+              AND run_id = ?
               AND diff_type IN ('added', 'removed')
-              AND offer_id IN (
-                  SELECT a.offer_id 
-                  FROM diff_offers a
-                  JOIN diff_offers r ON a.diff_date = r.diff_date
-                                     AND a.restaurant_id = r.restaurant_id
-                                     AND a.bank_id = r.bank_id
-                                     AND a.location_id = r.location_id
-                                     AND a.discount_pct IS NOT DISTINCT FROM r.discount_pct
-                                     AND UPPER(TRIM(COALESCE(a.valid_days,''))) = UPPER(TRIM(COALESCE(r.valid_days,'')))
-                  WHERE a.diff_type = 'added' AND r.diff_type = 'removed'
-                    AND a.diff_date = CAST(? AS DATE)
+              AND (
+                  offer_id IN (
+                      SELECT a.offer_id
+                      FROM diff_offers a
+                      JOIN diff_offers r ON a.diff_date = r.diff_date
+                                         AND a.run_id = r.run_id
+                                         AND a.restaurant_id = r.restaurant_id
+                                         AND a.bank_id = r.bank_id
+                                         AND a.location_id = r.location_id
+                                         AND a.discount_pct IS NOT DISTINCT FROM r.discount_pct
+                                         AND UPPER(TRIM(COALESCE(a.valid_days,''))) = UPPER(TRIM(COALESCE(r.valid_days,'')))
+                      WHERE a.diff_type = 'added' AND r.diff_type = 'removed'
+                        AND a.diff_date = CAST(? AS DATE)
+                        AND a.run_id = ?
+                  )
+                  OR offer_id IN (
+                      SELECT r.offer_id
+                      FROM diff_offers a
+                      JOIN diff_offers r ON a.diff_date = r.diff_date
+                                         AND a.run_id = r.run_id
+                                         AND a.restaurant_id = r.restaurant_id
+                                         AND a.bank_id = r.bank_id
+                                         AND a.location_id = r.location_id
+                                         AND a.discount_pct IS NOT DISTINCT FROM r.discount_pct
+                                         AND UPPER(TRIM(COALESCE(a.valid_days,''))) = UPPER(TRIM(COALESCE(r.valid_days,'')))
+                      WHERE a.diff_type = 'added' AND r.diff_type = 'removed'
+                        AND a.diff_date = CAST(? AS DATE)
+                        AND a.run_id = ?
+                  )
               )
-              OR offer_id IN (
-                  SELECT r.offer_id 
-                  FROM diff_offers a
-                  JOIN diff_offers r ON a.diff_date = r.diff_date
-                                     AND a.restaurant_id = r.restaurant_id
-                                     AND a.bank_id = r.bank_id
-                                     AND a.location_id = r.location_id
-                                     AND a.discount_pct IS NOT DISTINCT FROM r.discount_pct
-                                     AND UPPER(TRIM(COALESCE(a.valid_days,''))) = UPPER(TRIM(COALESCE(r.valid_days,'')))
-                  WHERE a.diff_type = 'added' AND r.diff_type = 'removed'
-                    AND a.diff_date = CAST(? AS DATE)
-              )
-        """, [diff_date, diff_date, diff_date])
+        """, [diff_date, run_id, diff_date, run_id, diff_date, run_id])
 
         # Recalculate totals
         added = con.execute("SELECT count(*) FROM diff_offers WHERE diff_date = CAST(? AS DATE) AND run_id = ? AND diff_type = 'added'", [diff_date, run_id]).fetchone()[0]

@@ -1,7 +1,11 @@
 import json
 import logging
+import os
+import sys
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import itau_scraper
 
 # Configure Logging
@@ -23,7 +27,6 @@ itau_scraper.setup_driver = setup_local_driver
 
 
 if __name__ == "__main__":
-    import os
     logger.info("Starting Local Itaú Scraper Run...")
     items = itau_scraper.scrape_itau()
     if items:

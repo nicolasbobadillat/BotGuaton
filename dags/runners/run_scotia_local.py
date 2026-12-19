@@ -1,16 +1,12 @@
 import json
 import logging
-import time
 import os
+import sys
 
-import re
-from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import scotia_scraper
 
 # Configure Logging
@@ -36,12 +32,6 @@ def setup_local_driver():
     return driver
 
 scotia_scraper.setup_driver = setup_local_driver
-
-
-
-# Monkey Patch the Main Scraping Logic to be more Robust
-# Using the real scraper logic imported from scotia_scraper
-# scotia_scraper.scrape_scotia = scrape_scotia_robust
 
 if __name__ == "__main__":
     logger.info("Starting LOCAL SCOTIABANK Scraper...")

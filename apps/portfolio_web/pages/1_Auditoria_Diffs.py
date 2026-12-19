@@ -2,7 +2,6 @@ import streamlit as st
 import duckdb
 import pandas as pd
 import os
-from datetime import datetime
 
 st.set_page_config(
     page_title="Auditoría Diffs | Datitos NAM",
@@ -16,23 +15,29 @@ st.markdown("Esta vista se conecta directamente a la base de datos DuckDB para m
 # ---------------------------------------------------------------------------
 # DuckDB Connection Manager
 # ---------------------------------------------------------------------------
-@st.cache_resource
-def get_duckdb_connection():
-    db_path = "dags/datitos_nam.duckdb"
+def resolve_duckdb_path():
+    env_path = os.environ.get("PF_DUCKDB_PATH")
+    if env_path and os.path.exists(env_path):
+        return env_path
+    for candidate in (
+        "/workspace/dags/datitos_nam.duckdb",
+        "dags/datitos_nam.duckdb",
+        "../dags/datitos_nam.duckdb",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return env_path or "dags/datitos_nam.duckdb"
 
-    try:
-        # read_only=True is CRITICAL to avoid locking Airflow's write processes
-        con = duckdb.connect(db_path, read_only=True)
-        return con, db_path
-    except Exception as e:
-        return None, str(e)
 
-con, db_status = get_duckdb_connection()
-
-if con is None:
-    st.error(f"❌ No se pudo conectar a DuckDB.")
-    st.code(db_status)
-    st.info("Asegúrate de que la ruta 'dags/datitos_nam.duckdb' exista y sea accesible.")
+db_status = resolve_duckdb_path()
+try:
+    # read_only=True is CRITICAL to avoid locking Airflow's write processes
+    with duckdb.connect(db_status, read_only=True) as _con:
+        _con.execute("SELECT 1")
+except Exception as e:
+    st.error("❌ No se pudo conectar a DuckDB.")
+    st.code(str(e))
+    st.info(f"Asegúrate de que la ruta '{db_status}' exista y sea accesible.")
     st.stop()
 
 # ---------------------------------------------------------------------------
@@ -41,9 +46,10 @@ if con is None:
 @st.cache_data(ttl=60)
 def fetch_latest_diff_date():
     try:
-        res = con.execute("SELECT MAX(diff_date) FROM diff_offers").fetchone()
+        with duckdb.connect(resolve_duckdb_path(), read_only=True) as con:
+            res = con.execute("SELECT MAX(diff_date) FROM diff_offers").fetchone()
         return res[0] if res else None
-    except:
+    except Exception:
         return None
 
 @st.cache_data(ttl=60)
@@ -55,7 +61,8 @@ def fetch_diff_summary(date):
         WHERE diff_date = CAST(? AS DATE)
         GROUP BY diff_type
     """
-    return con.execute(query, [date]).df()
+    with duckdb.connect(resolve_duckdb_path(), read_only=True) as con:
+        return con.execute(query, [date]).df()
 
 @st.cache_data(ttl=60)
 def fetch_diff_details(date, diff_type):
@@ -112,8 +119,9 @@ def fetch_diff_details(date, diff_type):
         """
     else:
         return pd.DataFrame()
-        
-    return con.execute(query, [date]).df()
+
+    with duckdb.connect(resolve_duckdb_path(), read_only=True) as con:
+        return con.execute(query, [date]).df()
 
 @st.cache_data(ttl=60)
 def fetch_outliers():
@@ -150,8 +158,9 @@ def fetch_outliers():
         ORDER BY bank_id, tipo_alerta
     """
     try:
-        return con.execute(query).df()
-    except:
+        with duckdb.connect(resolve_duckdb_path(), read_only=True) as con:
+            return con.execute(query).df()
+    except Exception:
         return pd.DataFrame()
 
 

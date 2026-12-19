@@ -77,9 +77,10 @@ Test-Check "Streamlit App Responding on :8501" {
 Write-Host "------------------------------------------"
 if ($allPass) {
     Write-Host "SMOKE CHECK RESULT: ALL PASS" -ForegroundColor Green
+    Write-Host "==========================================" -ForegroundColor Cyan
     exit 0
 } else {
     Write-Host "SMOKE CHECK RESULT: SOME CHECKS FAILED!" -ForegroundColor Red
+    Write-Host "==========================================" -ForegroundColor Cyan
     exit 1
 }
-Write-Host "==========================================" -ForegroundColor Cyan

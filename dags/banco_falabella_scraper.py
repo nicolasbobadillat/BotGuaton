@@ -4,11 +4,14 @@ import re
 import json
 import time
 import logging
-from datetime import datetime
-from typing import List, Dict, Optional, Set
+import contextlib
+import unicodedata
+import urllib.parse
+from datetime import datetime, timezone
+from typing import List, Dict, Optional
 from bs4 import BeautifulSoup
 
-from playwright.sync_api import Page, Locator
+from playwright.sync_api import Page
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -25,11 +28,10 @@ logger = logging.getLogger(__name__)
 
 def clean_inferred_name(raw_name: str) -> str:
     # 1. Decode percent encoding if present
-    import urllib.parse
     name = urllib.parse.unquote(raw_name)
     
-    # 2. Fix known encoding issues
-    name = name.replace("â  Ã S", "s").replace("â  Ã N", "n").replace("ã N", "n").replace("ã", "a").replace("ã©", "e").replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    # 2. Fix known encoding issues (multi-char sequences before single-char)
+    name = name.replace("â  Ã S", "s").replace("â  Ã N", "n").replace("ã N", "n").replace("ã©", "e").replace("ã", "a").replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u")
     
     # 2b. Map raw names first (to avoid stripping suffixes like "Ou Fratello" beforehand)
     name_clean = name.strip()
@@ -117,7 +119,6 @@ def iso_to_spanish_date(iso_str: str) -> str:
     if not iso_str:
         return ""
     try:
-        from datetime import datetime
         dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
         months = [
             "", "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -297,7 +298,7 @@ class BancoScraper:
             slug = link_url.split('/')[-1]
             cards[slug] = {
                 "url": full_url,
-                "extraction_timestamp": datetime.utcnow().isoformat(),
+                "extraction_timestamp": datetime.now(timezone.utc).isoformat(),
                 "title": benefit_title,
                 "discount_pct": pct,
                 "discount_type": disc_type,
@@ -316,16 +317,6 @@ class BancoScraper:
             }
             
         return cards
-
-    def _extract_benefit_urls_from_html(self, html: str) -> List[str]:
-        urls = []
-        for slug in re.findall(r'/descuentos/detalle/([a-zA-Z0-9_-]+)', html):
-            if slug.lower() in self.EXCLUDED_NON_RESTAURANT_SLUGS:
-                continue
-            url = f"https://www.bancofalabella.cl/descuentos/detalle/{slug}"
-            if url not in urls:
-                urls.append(url)
-        return urls
 
     def _find_rsc_url(self, name: str) -> Optional[str]:
         # 1. Clean the name to a base search term
@@ -387,7 +378,7 @@ class BancoScraper:
         """Extract fields common to both Restaurante and Antojo."""
         data = {
             "url": url,
-            "extraction_timestamp": datetime.utcnow().isoformat(),
+            "extraction_timestamp": datetime.now(timezone.utc).isoformat(),
             "title": "",
             "discount_pct": "",
             "discount_type": "",
@@ -405,7 +396,6 @@ class BancoScraper:
         
         try:
             # --- TITLE ---
-            # --- TITLE ---
             try:
                 title_el = page.locator("h1")
                 if title_el.count() > 0:
@@ -418,7 +408,7 @@ class BancoScraper:
                             breadcrumb = page.locator("[class*='Breadcrumb_wrapper-item']").last
                             if breadcrumb.count() > 0:
                                 raw_title = breadcrumb.inner_text().strip()
-                        except:
+                        except Exception:
                             pass
                             
                         # Fallback 2: URL Slug if it's still generic
@@ -427,7 +417,7 @@ class BancoScraper:
                             raw_title = slug.replace("-", " ").title()
                     
                     data["title"] = raw_title
-            except:
+            except Exception:
                 pass
             
             # --- DISCOUNT PERCENTAGE ---
@@ -435,7 +425,7 @@ class BancoScraper:
                 pct_el = page.locator("text=/\\d+%/").first
                 if pct_el.count() > 0:
                     data["discount_pct"] = pct_el.inner_text().strip()
-            except:
+            except Exception:
                 pass
             
             # --- DISCOUNT TYPE ---
@@ -443,7 +433,7 @@ class BancoScraper:
                 type_el = page.locator("[class*='CardImage_text-bottom'], [class*='text-red']").first
                 if type_el.count() > 0:
                     data["discount_type"] = type_el.inner_text().strip()
-            except:
+            except Exception:
                 pass
                 
             # --- ACTIVE DAYS ---
@@ -454,7 +444,7 @@ class BancoScraper:
                         day_text = wrapper.inner_text().strip()
                         if day_text:
                             data["active_days"].append(day_text)
-            except:
+            except Exception:
                 pass
             
             # --- VALIDITY ---
@@ -463,15 +453,17 @@ class BancoScraper:
                 if val_el.count() > 0:
                     validity_text = val_el.inner_text()
                     data["validity"] = validity_text.replace("Válido hasta", "").strip()
-            except:
+            except Exception:
                 pass
             
             # --- MODALITY ---
             try:
                 modality_img = page.locator("img[alt*='modalidad']").first
                 if modality_img.count() > 0:
-                    data["modality"] = modality_img.get_attribute("alt").replace("modalidad", "").strip()
-            except:
+                    alt_val = modality_img.get_attribute("alt")
+                    if alt_val:
+                        data["modality"] = alt_val.replace("modalidad", "").strip()
+            except Exception:
                 pass
             
             # --- LOCATION ---
@@ -479,7 +471,7 @@ class BancoScraper:
                 loc_el = page.locator("[class*='mode-tag--region'] span").first
                 if loc_el.count() > 0:
                     data["location"] = loc_el.inner_text().strip()
-            except:
+            except Exception:
                 pass
             
             # --- CARD TYPES ---
@@ -490,7 +482,7 @@ class BancoScraper:
                         alt = img.get_attribute("alt")
                         if alt:
                             data["card_types"].append(alt.strip())
-            except:
+            except Exception:
                 pass
             
             # --- DETAIL BANNER TEXT ---
@@ -508,13 +500,13 @@ class BancoScraper:
                             data["conditions"] = p_text
                         elif "Dirección:" in p_text or "*Dirección" in p_text:
                             data["address"] = p_text.replace("*Dirección:", "").replace("Dirección:", "").strip()
-            except:
+            except Exception:
                 pass
 
             # --- RAW TEXT (populated before discount_pct fallback so regex can inspect it) ---
             try:
                 data["raw_text"] = page.inner_text("body")
-            except:
+            except Exception:
                 pass
 
             # --- DISCOUNT PERCENTAGE FALLBACK ---
@@ -678,11 +670,12 @@ class BancoScraper:
         time.sleep(0.8)
         data = self._extract_common_fields(page, url)
         
-        # Fallback: raw text first so location extraction can inspect it
-        try:
-            data["raw_text"] = page.inner_text("body")
-        except:
-            pass
+        # Fallback: ensure raw_text is populated if _extract_common_fields missed it
+        if not data.get("raw_text"):
+            try:
+                data["raw_text"] = page.inner_text("body")
+            except Exception:
+                pass
 
         if category == "Restaurante":
             self._extract_restaurante_locations(page, data)
@@ -709,12 +702,21 @@ class BancoScraper:
             locale="es-CL",
             window=(1280, 800),
             chromium_args=self._get_playwright_args(),
-        ) as (browser, engine):
+        ) as (browser, engine), contextlib.ExitStack() as _ctx_stack:
             context = create_stealth_context(
                 browser,
                 engine,
                 viewport={'width': 1280, 'height': 800},
             )
+
+            def _close_latest_context():
+                try:
+                    if context is not None:
+                        context.close()
+                except Exception:
+                    pass
+
+            _ctx_stack.callback(_close_latest_context)
             page = context.new_page()
             
             for cat_info in self.TARGET_CATEGORIES:
@@ -818,24 +820,23 @@ class BancoScraper:
                             queue.append((name, raw_name))
                             self.all_discovered_names.add(name)
                     
+                    limit_items = None
                     limit_str = os.getenv("LIMIT_ITEMS")
                     if limit_str and limit_str.strip():
                         try:
                             lim = int(limit_str)
                             if lim > 0:
-                                queue = queue[:lim]
+                                limit_items = lim
                         except ValueError:
                             pass
-                            
+
+                    if limit_items is not None:
+                        queue = queue[:limit_items]
+
                     # Phase 0: Direct extraction for all discovered benefit URLs
                     direct_urls = list(dict.fromkeys(rsc_urls))
-                    if limit_str and limit_str.strip():
-                        try:
-                            lim = int(limit_str)
-                            if lim > 0:
-                                direct_urls = direct_urls[:lim]
-                        except ValueError:
-                            pass
+                    if limit_items is not None:
+                        direct_urls = direct_urls[:limit_items]
 
                     logger.info(f"Phase 0: Directly processing {len(direct_urls)} URLs for {category_label}...")
                     for idx, url in enumerate(direct_urls):
@@ -850,7 +851,7 @@ class BancoScraper:
                             try:
                                 page.close()
                                 context.close()
-                            except:
+                            except Exception:
                                 pass
                             context = create_stealth_context(
                                 browser,
@@ -861,7 +862,7 @@ class BancoScraper:
                         elif (idx + 1) % 15 == 0:
                             try:
                                 page.close()
-                            except:
+                            except Exception:
                                 pass
                             page = context.new_page()
                             
@@ -889,14 +890,14 @@ class BancoScraper:
                                 logger.warning(f"    ⚠️ Error on direct URL {slug_disp} (attempt {attempt+1}): {e}")
                                 try:
                                     page.close()
-                                except:
+                                except Exception:
                                     pass
                                 try:
                                     page = context.new_page()
                                 except Exception:
                                     try:
                                         context.close()
-                                    except:
+                                    except Exception:
                                         pass
                                     context = create_stealth_context(
                                         browser,
@@ -951,7 +952,7 @@ class BancoScraper:
                                 time.sleep(0.8)
                                 try:
                                     page.locator("[class*='DetailBanner_wrapper-content']").first.wait_for(state="visible", timeout=2000)
-                                except:
+                                except Exception:
                                     pass
                                 
                                 # STRICT validation: DetailBanner must exist
@@ -1003,7 +1004,7 @@ class BancoScraper:
                                         if name.lower() in c_text or raw_name.lower() in c_text:
                                             card_target = c
                                             break
-                                    except:
+                                    except Exception:
                                         pass
                                 
                                 # Fuzzy fallback: try first 2 words if exact match failed
@@ -1015,7 +1016,7 @@ class BancoScraper:
                                                 card_target = c
                                                 logger.info(f"    🔍 Fuzzy match on '{fuzzy_term}'")
                                                 break
-                                        except:
+                                        except Exception:
                                             pass
                                 
                                 if card_target:
@@ -1026,14 +1027,14 @@ class BancoScraper:
                                             card_target.locator("h2, h3").first.click(force=True)
                                         else:
                                             card_target.click(force=True)
-                                    except:
+                                    except Exception:
                                         # Fallback if standard click fails
                                         card_target.click(force=True)
                                     
                                     time.sleep(3.0)
                                     try:
                                         page.locator("[class*='DetailBanner_wrapper-content']").first.wait_for(state="visible", timeout=4000)
-                                    except:
+                                    except Exception:
                                         pass
                                     if page.locator("[class*='DetailBanner_wrapper-content']").count() > 0:
                                         item_data = self._extract_detail_page(page, page.url, category=category_label)
@@ -1056,10 +1057,13 @@ class BancoScraper:
                                             page.keyboard.press("Escape")
                             except Exception as e:
                                 logger.error(f"    ❌ Error in modal fallback for {name}: {e}")
-                                if "/detalle/" in page.url:
-                                    page.go_back()
-                                else:
-                                    page.keyboard.press("Escape")
+                                try:
+                                    if "/detalle/" in page.url:
+                                        page.go_back()
+                                    else:
+                                        page.keyboard.press("Escape")
+                                except Exception:
+                                    pass
                                 time.sleep(1.5)
                 
                 except Exception as e:
@@ -1067,7 +1071,7 @@ class BancoScraper:
                     try:
                         page.close()
                         context.close()
-                    except:
+                    except Exception:
                         pass
                     context = create_stealth_context(
                         browser,
@@ -1110,7 +1114,7 @@ class BancoScraper:
                                 seen_offers.add(name)
                                 logger.info(f"  ✓ Extracted Extra via Candidate: {name} ({slug_disp})")
                                 break
-                    except:
+                    except Exception:
                         pass
             
             # Phase 4: Handle Manual URLs
@@ -1126,7 +1130,6 @@ class BancoScraper:
                     
                     if page.locator("[class*='DetailBanner_wrapper-content']").count() > 0:
                         # Infer category for manual URLs
-                        title_text = page.locator("h1").first.inner_text().lower() if page.locator("h1").count() > 0 else ""
                         slug = url.split("/detalle/")[-1].split("?")[0].lower()
                         
                         # Default to Restaurante; only mark known chains as Antojo
@@ -1144,7 +1147,6 @@ class BancoScraper:
                                 extracted_name = re.sub(r'^(Descuentos? en restaurante[s]? |Descuentos? en restuarante[s]? |Descuentos? en |Experiencia |Beneficio |Disfruta de tu beneficio en |\d+% (de )?dcto en )', '', raw_title, flags=re.IGNORECASE).strip()
                                 seen_offers.add(extracted_name)
                                 
-                                import unicodedata
                                 def clean_str(s):
                                     s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
                                     return s.lower().strip()
@@ -1166,7 +1168,7 @@ class BancoScraper:
                     logger.error(f"    ❌ Error processing manual URL {url}: {e}")
                     try:
                         page.close()
-                    except:
+                    except Exception:
                         pass
                     page = context.new_page()
 
@@ -1199,7 +1201,6 @@ class BancoScraper:
                 all_data = list(dedup_by_url.values())
 
             # Calculate missed offers (discovered but not extracted)
-            import unicodedata
             def normalize_clean(s: str) -> str:
                 if not s:
                     return ""
@@ -1262,19 +1263,13 @@ class BancoScraper:
                 if os.path.exists(missed_path):
                     try:
                         os.remove(missed_path)
-                    except:
+                    except Exception:
                         pass
-
-            try:
-                context.close()
-            except Exception:
-                pass
         
         return all_data
 
     def _name_to_slug(self, name: str) -> str:
         """Helper to convert names to URL slugs with minimal cleaning."""
-        import unicodedata
         # 1. Replace & with 'y' before cleaning symbols
         name = name.replace('&', ' y ')
         

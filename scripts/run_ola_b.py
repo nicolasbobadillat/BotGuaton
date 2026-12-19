@@ -1,5 +1,4 @@
 import sys
-import os
 sys.path.insert(0, '/opt/airflow/dags')
 
 from portfolio.pf_scrape_daily import _scrape_and_upload

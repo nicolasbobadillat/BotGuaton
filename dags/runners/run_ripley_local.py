@@ -2,7 +2,6 @@ import os
 import sys
 import json
 import logging
-from datetime import datetime
 
 # Add dags to path to allow importing ripley_scraper
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))

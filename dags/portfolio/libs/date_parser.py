@@ -34,7 +34,7 @@ def parse_spanish_date(text: str) -> Optional[str]:
         return f"{y}-{m}-{d}"
         
     # Standard Spanish long date matching
-    date_match = re.search(r'(?:hasta el|al|del|desde el)?\s*(\d{1,2})\s+de\s+([a-z]+)(?:\s+de\s+|\s+del\s+año\s+|\s+)?(202\d)?', text)
+    date_match = re.search(r'(?:hasta el|al|del|desde el)?\s*(\d{1,2})\s+de\s+([a-z]+)(?:\s+de\s+|\s+del\s+año\s+|\s+)?(20\d\d)?', text)
     if date_match:
         day = date_match.group(1).zfill(2)
         month_str = date_match.group(2)
@@ -60,7 +60,7 @@ def parse_days_from_text(text: str) -> List[str]:
     text = text.replace('á', 'a').replace('é', 'e').replace('í', 'i').replace('ó', 'o').replace('ú', 'u')
     
     if 'todos los dias' in text or 'diariamente' in text or 'toda la semana' in text:
-        return DAYS_REAL
+        return DAYS_REAL.copy()
         
     found_days = set()
     parts = re.split(r'\s+y\s+|,\s*', text)
@@ -79,7 +79,7 @@ def parse_days_from_text(text: str) -> List[str]:
                     found_days.update(DAYS_REAL[start_idx:end_idx+1])
                 else:
                     found_days.update(DAYS_REAL[start_idx:] + DAYS_REAL[:end_idx+1])
-            except:
+            except ValueError:
                 pass
         else:
             for idx, day in enumerate(DAYS_NORM):

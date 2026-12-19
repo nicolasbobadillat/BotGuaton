@@ -1,24 +1,16 @@
-import json
 import logging
-import time
 import os
+import sys
 
-import random
-from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bice_scraper
 
 # Configure Logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
-
-# Constants
-OUTPUT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'json', 'bice.json')
 
 # Monkey Patch Driver to Local
 def setup_local_driver():

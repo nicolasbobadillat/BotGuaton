@@ -9,15 +9,9 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 try:
     from dags.bancochile_scraper import scrape_bancochile
 except ImportError:
-    try:
-        from bancochile_scraper import scrape_bancochile
-    except ImportError:
-        # If running from dags/runners/ directly
-        sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-        from bancochile_scraper import scrape_bancochile
+    from bancochile_scraper import scrape_bancochile
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     print("--- Running Banco de Chile Scraper Locally ---")

@@ -1,4 +1,3 @@
-DELETE FROM fact_offers WHERE bank_id = 'bce';
 DELETE FROM fact_offers WHERE bank_id = 'bice';
 
 INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo, scraped_at)

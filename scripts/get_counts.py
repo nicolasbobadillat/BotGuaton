@@ -1,6 +1,6 @@
 import sys
 sys.path.insert(0, '/opt/airflow/dags')
-from portfolio.libs.minio_client import get_latest_qa_report, get_latest_curated
+from portfolio.libs.minio_client import get_latest_qa_report
 
 ALL_BANKS = ["bancochile", "bancoestado", "bci", "bice", "santander", "scotiabank", "cencosud", "falabella", "internacional", "ripley", "itau"]
 

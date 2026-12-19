@@ -111,7 +111,7 @@ with DAG(
         else:
             ds_dt = datetime.strptime(context["ds"], "%Y-%m-%d")
             target_dt = ds_dt + timedelta(days=2)
-        pf_dt = target_dt.to_date_string()
+        pf_dt = target_dt.strftime("%Y-%m-%d")
         
         possible_paths = [
             "/opt/airflow/botguaton_publish_ops/ops/generate_report.py",
@@ -134,7 +134,14 @@ with DAG(
             
             cmd = ["python", script_path, "--date", pf_dt, "--category", category]
             print(f"Generando reportes CSV y HTML ejecutando: {' '.join(cmd)}")
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
             print("--- SALIDA GENERATE_REPORT ---")
             print(result.stdout)
             print("--- ERRORES GENERATE_REPORT ---")
@@ -142,7 +149,7 @@ with DAG(
             if result.returncode != 0:
                 print(f"[WARN] generate_report.py fallo con codigo {result.returncode}")
         else:
-            print(f"[ERROR] No se encontro el script generate_report.py en {script_path}")
+            print(f"[ERROR] No se encontro el script generate_report.py en ninguna de las rutas: {possible_paths}")
 
     notify_failure = PythonOperator(
         task_id="notify_failure",

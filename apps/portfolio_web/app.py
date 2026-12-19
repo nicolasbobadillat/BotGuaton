@@ -1,6 +1,6 @@
-import io
 import json
 import os
+import re
 
 import pandas as pd
 import streamlit as st
@@ -10,17 +10,18 @@ from minio import Minio
 # ---------------------------------------------------------------------------
 # DuckDB Connection Manager
 # ---------------------------------------------------------------------------
-def get_duckdb_connection():
-    db_path = "/workspace/dags/datitos_nam.duckdb"
-    if not os.path.exists(db_path):
-        db_path = "dags/datitos_nam.duckdb"
-    if not os.path.exists(db_path):
-        db_path = "../dags/datitos_nam.duckdb"
-    try:
-        con = duckdb.connect(db_path, read_only=True)
-        return con, db_path
-    except Exception as e:
-        return None, str(e)
+def resolve_duckdb_path():
+    env_path = os.environ.get("PF_DUCKDB_PATH")
+    if env_path and os.path.exists(env_path):
+        return env_path
+    for candidate in (
+        "/workspace/dags/datitos_nam.duckdb",
+        "dags/datitos_nam.duckdb",
+        "../dags/datitos_nam.duckdb",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return env_path or "dags/datitos_nam.duckdb"
 
 st.set_page_config(
     page_title="Datitos NAM Portfolio",
@@ -54,28 +55,28 @@ def get_minio_client():
 @st.cache_data(ttl=300)
 def get_available_banks():
     """List available banks by querying DuckDB directly."""
-    con, db_status = get_duckdb_connection()
-    if con is None:
-        st.sidebar.error(f"Error connecting to DuckDB: {db_status}")
-        return []
+    db_path = resolve_duckdb_path()
     try:
-        df = con.execute("SELECT DISTINCT bank_id FROM fact_offers").df()
+        with duckdb.connect(db_path, read_only=True) as con:
+            df = con.execute("SELECT DISTINCT bank_id FROM fact_offers").df()
         return sorted(df["bank_id"].tolist())
     except Exception as e:
-        st.sidebar.error(f"Error querying banks: {e}")
+        st.sidebar.error(f"Error querying banks ({db_path}): {e}")
         return []
 
 @st.cache_data(ttl=120)
 def fetch_json(key, bucket=PUBLIC_BUCKET):
+    response = None
     try:
         client = get_minio_client()
         response = client.get_object(bucket, key)
-        data = json.loads(response.read().decode("utf-8"))
-        response.close()
-        response.release_conn()
-        return data
+        return json.loads(response.read().decode("utf-8"))
     except Exception:
         return None
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
 
 
 
@@ -99,12 +100,7 @@ prefix = f"latest/{bank}" if bank != "Todos" else "latest"
 # Data Loading
 # ---------------------------------------------------------------------------
 with st.spinner(f"Loading data for {bank}..."):
-    con, db_status = get_duckdb_connection()
-    if con is None:
-        st.error(f"❌ No se pudo conectar a DuckDB.")
-        st.code(db_status)
-        st.stop()
-        
+    db_path = resolve_duckdb_path()
     # Build query base
     base_query = """
         SELECT f.bank_id, r.name as title, f.discount_pct, f.valid_days, 
@@ -116,18 +112,26 @@ with st.spinner(f"Loading data for {bank}..."):
         JOIN dim_locations l ON f.location_id = l.location_id
         JOIN dim_card_types c ON f.card_type_id = c.card_type_id
     """
-    
+
+    try:
+        with duckdb.connect(db_path, read_only=True) as con:
+            if bank == "Todos":
+                df = con.execute(base_query).df()
+            else:
+                df = con.execute(base_query + " WHERE f.bank_id = ?", [bank]).df()
+    except Exception as e:
+        st.error("❌ No se pudo conectar a DuckDB.")
+        st.code(str(e))
+        st.stop()
+
     if bank == "Todos":
-        total_offers = 0
         all_qa = True
         for b in available_banks:
             b_prefix = f"latest/{b}"
             meta = fetch_json(f"{b_prefix}/metadata.json")
             if meta:
                 all_qa = all_qa and meta.get("qa_passed", False)
-                
-        df = con.execute(base_query).df()
-        
+
         metadata = {
             "record_count": len(df),
             "qa_passed": all_qa,
@@ -135,11 +139,8 @@ with st.spinner(f"Loading data for {bank}..."):
         }
         qa_report = None
         diff_summary = None
-        
+
     else:
-        query = base_query + f" WHERE f.bank_id = '{bank}'"
-        df = con.execute(query).df()
-        
         # Mandatory metadata for scraper banks, optional for manual ones
         metadata = fetch_json(f"{prefix}/metadata.json")
         if metadata:
@@ -151,25 +152,24 @@ with st.spinner(f"Loading data for {bank}..."):
                 "qa_passed": True,  # Assumed manual validation
                 "published_at": "Manual Source"
             }
-            
+
         # Optional
         qa_report = fetch_json(f"{prefix}/qa_report.json")
-        
+
         # DuckDB Diff Loading (nam-pf-diff)
         diff_summary = None
         if metadata and "dag_run_id" in metadata:
             run_id = metadata.get("dag_run_id")
             published_at = metadata.get("published_at")
-            
+
             diff_date = None
             if published_at and "T" in published_at:
                 diff_date = published_at.split("T")[0]
             elif run_id:
-                import re
                 match = re.search(r'(\d{4}-\d{2}-\d{2})', run_id)
                 if match:
                     diff_date = match.group(1)
-                    
+
             if run_id and diff_date:
                 diff_key = f"duckdb/dt={diff_date}/run_id={run_id}/diff_summary.json"
                 diff_summary = fetch_json(diff_key, bucket=DIFF_BUCKET)
@@ -194,7 +194,7 @@ published_at = metadata.get("published_at", "N/A")
 # Format date nicely
 try:
     published_fmt = pd.to_datetime(published_at).strftime("%Y-%m-%d %H:%M")
-except:
+except Exception:
     published_fmt = published_at
 
 col1.metric("Total Offers", total_offers)
@@ -229,7 +229,7 @@ days_q = f_col4.multiselect("Valid on Day(s)", options=weekdays, default=[])
 
 filtered_df = df.copy()
 if title_q:
-    filtered_df = filtered_df[filtered_df["title"].str.contains(title_q, case=False, na=False)]
+    filtered_df = filtered_df[filtered_df["title"].str.contains(title_q, case=False, na=False, regex=False)]
 if loc_q:
     filtered_df = filtered_df[filtered_df["location"].isin(loc_q)]
 if card_q:

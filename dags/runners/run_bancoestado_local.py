@@ -96,8 +96,10 @@ def scrape_bancoestado_local():
                 # Basic Extract
                 title = card.get_attribute("data-name")
                 if not title:
-                    try: title = card.find_element(By.CLASS_NAME, "title").text
-                    except: pass
+                    try:
+                        title = card.find_element(By.CLASS_NAME, "title").text
+                    except Exception:
+                        pass
                 
                 if not title: continue
                 if "priceless" in title.lower(): continue
@@ -126,7 +128,8 @@ def scrape_bancoestado_local():
                                 category_val = "Antojo"
                             else:
                                 category_val = "Restaurante"
-                    except: pass
+                    except Exception:
+                        pass
 
                 # Button / Modal Extractor
                 caps_val = None
@@ -137,7 +140,7 @@ def scrape_bancoestado_local():
                     try:
                         btn = card.find_element(By.CLASS_NAME, "button-card-ubicacion")
                         has_btn = True
-                    except:
+                    except Exception:
                         pass
                     
                     if has_btn:
@@ -161,7 +164,8 @@ def scrape_bancoestado_local():
                         try:
                             WebDriverWait(modal, 2).until(EC.presence_of_element_located((By.CSS_SELECTOR, "ul li")))
                             time.sleep(0.1)
-                        except: pass
+                        except Exception:
+                            pass
                         
                         # Parsers
                         modal_text = modal.text
@@ -183,7 +187,7 @@ def scrape_bancoestado_local():
                         try:
                             close_btn = modal.find_element(By.CLASS_NAME, "modal-close")
                             driver.execute_script("arguments[0].click();", close_btn)
-                        except:
+                        except Exception:
                             driver.execute_script("document.querySelectorAll('.modal-close').forEach(b => b.click())")
                         time.sleep(0.5)
                 except Exception as e:
@@ -192,7 +196,8 @@ def scrape_bancoestado_local():
                     try:
                         driver.execute_script("document.querySelectorAll('.modal-close').forEach(b => b.click())")
                         time.sleep(0.5)
-                    except: pass
+                    except Exception:
+                        pass
 
                 item = {
                     "bank": "bancoestado",
@@ -216,6 +221,7 @@ def scrape_bancoestado_local():
 
         logger.info(f"Total items extraídos: {len(all_items)}")
         
+        os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
         with open(OUTPUT_FILE, 'w', encoding='utf-8') as f:
             json.dump(all_items, f, indent=4, ensure_ascii=False)
             logger.info(f"Guardado en {OUTPUT_FILE}")

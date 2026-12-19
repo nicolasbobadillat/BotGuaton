@@ -5,10 +5,13 @@ import hashlib
 import datetime
 import subprocess
 import re
+import threading
 from urllib.parse import parse_qs, quote, urlparse
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 import duckdb
+
+OVERRIDES_LOCK = threading.Lock()
 
 # Set terminal stdout to UTF-8
 sys.stdout.reconfigure(encoding='utf-8')
@@ -116,7 +119,14 @@ def delete_manual_offer_sql(offer_id):
     with open(OVERRIDES_PATH, 'r', encoding='utf-8') as f:
         content = f.read()
         
-    pattern = re.compile(r'--\s*\[GUI_START_(?:update_|delete_)?' + offer_id + r'\].*?--\s*\[GUI_END_(?:update_|delete_)?' + offer_id + r'\]\n?', re.DOTALL)
+    pattern = re.compile(
+        r'--\s*\[GUI_START_(?:update_|delete_)?'
+        + re.escape(offer_id)
+        + r'\].*?--\s*\[GUI_END_(?:update_|delete_)?'
+        + re.escape(offer_id)
+        + r'\]\n?',
+        re.DOTALL,
+    )
     if not pattern.search(content):
         return False
         
@@ -145,51 +155,58 @@ class RequestHandler(BaseHTTPRequestHandler):
             expiration_date = params.get('expiration_date', [''])[0]
             
             if offer_id:
+                try:
+                    discount_pct_int = int(discount_pct)
+                except (ValueError, TypeError):
+                    discount_pct_int = 0
+
+                safe_offer_id = sanitize_sql_string(offer_id)
                 status_msg = ""
-                if action_type == "restore":
-                    delete_manual_offer_sql(offer_id)
-                    status_msg = f"Cambios revertidos para '{name}'."
-                elif action_type == "manual":
-                    delete_manual_offer_sql(offer_id)
-                    status_msg = f"Oferta manual '{name}' eliminada con éxito."
-                else:
-                    delete_manual_offer_sql(offer_id)
-                    
-                    meta_payload = {
-                        "offer_id": offer_id,
-                        "type": "delete",
-                        "name": name,
-                        "bank_id": bank_id,
-                        "category": category,
-                        "cuisine_type": cuisine_type,
-                        "discount_pct": int(discount_pct),
-                        "expiration_date": expiration_date if expiration_date else None,
-                        "days": []
-                    }
-                    meta_json = json.dumps(meta_payload, ensure_ascii=False)
-                    
-                    sql_block = f"""-- [GUI_START_delete_{offer_id}]
+                with OVERRIDES_LOCK:
+                    if action_type == "restore":
+                        delete_manual_offer_sql(offer_id)
+                        status_msg = f"Cambios revertidos para '{name}'."
+                    elif action_type == "manual":
+                        delete_manual_offer_sql(offer_id)
+                        status_msg = f"Oferta manual '{name}' eliminada con éxito."
+                    else:
+                        delete_manual_offer_sql(offer_id)
+
+                        meta_payload = {
+                            "offer_id": offer_id,
+                            "type": "delete",
+                            "name": name,
+                            "bank_id": bank_id,
+                            "category": category,
+                            "cuisine_type": cuisine_type,
+                            "discount_pct": discount_pct_int,
+                            "expiration_date": expiration_date if expiration_date else None,
+                            "days": []
+                        }
+                        meta_json = json.dumps(meta_payload, ensure_ascii=False)
+
+                        sql_block = f"""-- [GUI_START_delete_{offer_id}]
 -- META: {meta_json}
-DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
+DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
 -- [GUI_END_delete_{offer_id}]
 """
-                    with open(OVERRIDES_PATH, 'a', encoding='utf-8') as f:
-                        f.write("\n" + sql_block)
-                    status_msg = f"Oferta '{name}' excluida."
-                
-                print(f"Applying override change. Re-consolidating database...")
-                result = subprocess.run(
-                    [sys.executable, RUN_V2_PATH],
-                    capture_output=True,
-                    text=True,
-                    encoding='utf-8'
-                )
+                        with open(OVERRIDES_PATH, 'a', encoding='utf-8') as f:
+                            f.write("\n" + sql_block)
+                        status_msg = f"Oferta '{name}' excluida."
+
+                    print("Applying override change. Re-consolidating database...")
+                    result = subprocess.run(
+                        [sys.executable, RUN_V2_PATH],
+                        capture_output=True,
+                        text=True,
+                        encoding='utf-8'
+                    )
                 if result.returncode == 0:
                     status_msg += " Base de datos consolidada."
                     status = "success"
                 else:
                     status_msg += f" ADVERTENCIA: La consolidación falló: {result.stderr[:200]}"
-                    status = "success"
+                    status = "error"
             else:
                 status_msg = "ID de oferta no válido."
                 status = "error"
@@ -209,6 +226,8 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
                 self.wfile.write(b"bank_id required")
                 return
                 
+            gui_overrides = read_gui_overrides()
+            con = None
             try:
                 con = duckdb.connect(DB_PATH, read_only=True)
                 query = """
@@ -222,23 +241,24 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
                     ORDER BY r.name
                 """
                 rows = con.execute(query, [bank_id]).fetchall()
-                con.close()
             except Exception as db_err:
                 print(f"[ERROR] Error al leer ofertas en /get_offers: {db_err}")
                 rows = []
+            finally:
+                if con is not None:
+                    con.close()
 
-            
             offers = []
             db_offer_ids = set()
             for r in rows:
                 offer_id = r[0]
                 db_offer_ids.add(offer_id)
-                
+
                 status = "scraped"
                 if offer_id in gui_overrides:
                     if gui_overrides[offer_id].get("type") == "update":
                         status = "modified"
-                elif r[13] == "Manual GUI Insert" or r[13] == "Manual Insert GUI":
+                elif r[14] in ("Manual GUI Insert", "Manual Insert GUI"):
                     status = "manual"
                 
                 exp_date = r[5].strftime('%Y-%m-%d') if r[5] else None
@@ -323,6 +343,7 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
             params = parse_qs(parsed_path.query)
             filter_type = params.get('filter_type', ['antojos_no_cuisine'])[0]
             
+            con = None
             try:
                 con = duckdb.connect(DB_PATH, read_only=True)
                 if filter_type == 'antojos_no_cuisine':
@@ -354,10 +375,12 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
                         ORDER BY name
                     """
                 rows = con.execute(query).fetchall()
-                con.close()
             except Exception as db_err:
                 print(f"[ERROR] Error al consultar dim_restaurants en /get_uncategorized: {db_err}")
                 rows = []
+            finally:
+                if con is not None:
+                    con.close()
 
             
             result = []
@@ -1496,22 +1519,19 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
         
         # 1. Update Restaurant Category Endpoint
         if parsed_path.path == '/update_restaurant_category':
-            content_length = int(self.headers['Content-Length'])
-            post_data = self.rfile.read(content_length).decode('utf-8')
-            params = parse_qs(post_data)
-            
             try:
+                content_length = int(self.headers.get('Content-Length', 0))
+                post_data = self.rfile.read(content_length).decode('utf-8')
+                params = parse_qs(post_data)
+
                 res_id = params.get('restaurant_id', [''])[0].strip()
                 name = params.get('name', [''])[0].strip()
                 category = params.get('category', ['Otros'])[0].strip()
                 cuisine_type = params.get('cuisine_type', ['General'])[0].strip()
-                
+
                 if not res_id:
                     raise ValueError("Falta restaurant_id")
-                
-                # Delete existing block for this restaurant in overrides (if any)
-                delete_manual_offer_sql(res_id)
-                
+
                 # Create metadata payload
                 meta_payload = {
                     "offer_id": res_id, # Reuses the block ID matching delete pattern
@@ -1521,37 +1541,37 @@ DELETE FROM fact_offers WHERE offer_id = '{offer_id}';
                     "cuisine_type": cuisine_type
                 }
                 meta_json = json.dumps(meta_payload, ensure_ascii=False)
-                
+                safe_res_id = sanitize_sql_string(res_id)
+
                 sql_block = f"""-- [GUI_START_{res_id}]
 -- META: {meta_json}
-UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine_type = '{sanitize_sql_string(cuisine_type)}' WHERE restaurant_id = '{res_id}';
+UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine_type = '{sanitize_sql_string(cuisine_type)}' WHERE restaurant_id = '{safe_res_id}';
 -- [GUI_END_{res_id}]
 """
-                
-                if not os.path.exists(OVERRIDES_PATH):
-                    with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
-                        f.write(sql_block)
-                else:
-                    with open(OVERRIDES_PATH, 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    
-                    pattern = re.compile(r'--\s*\[GUI_START_' + res_id + r'\].*?--\s*\[GUI_END_' + res_id + r'\]\n?', re.DOTALL)
-                    if pattern.search(content):
-                        new_content = pattern.sub(sql_block + "\n", content)
+
+                with OVERRIDES_LOCK:
+                    # Delete existing block for this restaurant in overrides (if any)
+                    delete_manual_offer_sql(res_id)
+
+                    if not os.path.exists(OVERRIDES_PATH):
+                        with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
+                            f.write(sql_block)
                     else:
-                        new_content = content + "\n" + sql_block
-                        
-                    with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
-                        f.write(new_content)
-                        
-                print(f"Re-consolidating database after restaurant classification update...")
-                subprocess.run(
-                    [sys.executable, RUN_V2_PATH],
-                    capture_output=True,
-                    text=True,
-                    encoding='utf-8'
-                )
-                
+                        with open(OVERRIDES_PATH, 'r', encoding='utf-8') as f:
+                            content = f.read()
+                        with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
+                            f.write(content + "\n" + sql_block)
+
+                    print("Re-consolidating database after restaurant classification update...")
+                    result = subprocess.run(
+                        [sys.executable, RUN_V2_PATH],
+                        capture_output=True,
+                        text=True,
+                        encoding='utf-8'
+                    )
+                if result.returncode != 0:
+                    raise RuntimeError(f"Consolidación falló: {result.stderr[:200]}")
+
                 self.send_response(200)
                 self.send_header('Content-type', 'text/plain')
                 self.end_headers()
@@ -1563,14 +1583,15 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                 self.end_headers()
                 self.wfile.write(str(e).encode('utf-8'))
             return
-            
+
         # 2. Add/Edit Offer Endpoint
         if parsed_path.path == '/add':
-            content_length = int(self.headers['Content-Length'])
-            post_data = self.rfile.read(content_length).decode('utf-8')
-            params = parse_qs(post_data)
-            
+            bank_id = ""
             try:
+                content_length = int(self.headers.get('Content-Length', 0))
+                post_data = self.rfile.read(content_length).decode('utf-8')
+                params = parse_qs(post_data)
+
                 # Parse Fields
                 edit_id = params.get('edit_id', [''])[0].strip()
                 edit_source = params.get('edit_source', ['manual'])[0].strip()
@@ -1587,16 +1608,19 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                     raise ValueError("Faltan campos obligatorios.")
 
                 discount_pct = int(discount_pct_str)
-                
+
                 # Normalize & Sanitize
                 safe_name = sanitize_sql_string(name)
+                safe_category = sanitize_sql_string(category)
+                safe_bank_id = sanitize_sql_string(bank_id)
                 norm_name = normalize_name(name)
                 res_id = hashlib.md5(norm_name.encode('utf-8')).hexdigest()
                 card_type = DEFAULT_CARDS.get(bank_id, f"{bank_id}_general")
-                
+                safe_card_type = sanitize_sql_string(card_type)
+
                 # Format Expiration SQL
                 if expiration_date:
-                    exp_sql = f"DATE '{expiration_date}'"
+                    exp_sql = f"DATE '{sanitize_sql_string(expiration_date)}'"
                 else:
                     exp_sql = "NULL"
 
@@ -1608,14 +1632,14 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                 for day in selected_days:
                     if day in days_flag:
                         days_flag[day] = "TRUE"
-                
+
                 # Valid days string representation
                 all_weekdays = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
                 spanish_days = {
                     "lunes": "Lunes", "martes": "Martes", "miercoles": "Miércoles",
                     "jueves": "Jueves", "viernes": "Viernes", "sabado": "Sábado", "domingo": "Domingo"
                 }
-                
+
                 if len(selected_days) == 7:
                     valid_days_str = "Todos los días"
                 elif len(selected_days) == 0:
@@ -1626,11 +1650,12 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                         valid_days_str = f"{active_sorted[0]} y {active_sorted[1]}"
                     else:
                         valid_days_str = ", ".join(active_sorted)
-                
+
                 # Generate block based on type
                 if edit_id and edit_source == "scraped":
                     offer_id = edit_id
-                    
+                    safe_offer_id = sanitize_sql_string(offer_id)
+
                     meta_payload = {
                         "offer_id": offer_id,
                         "type": "update",
@@ -1643,7 +1668,7 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                         "days": selected_days
                     }
                     meta_json = json.dumps(meta_payload, ensure_ascii=False)
-                    
+
                     sql_block = f"""-- [GUI_START_update_{offer_id}]
 -- META: {meta_json}
 UPDATE fact_offers SET
@@ -1652,7 +1677,7 @@ UPDATE fact_offers SET
     expiration_date = {exp_sql},
     d_lunes = {days_flag["lunes"]}, d_martes = {days_flag["martes"]}, d_miercoles = {days_flag["miercoles"]},
     d_jueves = {days_flag["jueves"]}, d_viernes = {days_flag["viernes"]}, d_sabado = {days_flag["sabado"]}, d_domingo = {days_flag["domingo"]}
-WHERE offer_id = '{offer_id}';
+WHERE offer_id = '{safe_offer_id}';
 -- [GUI_END_update_{offer_id}]
 """
                 else:
@@ -1662,9 +1687,10 @@ WHERE offer_id = '{offer_id}';
                         days_key = "_".join(sorted(selected_days))
                         offer_source_key = f"{bank_id}_{norm_name}_{discount_pct}_{days_key}_{expiration_date}_{int(datetime.datetime.now().timestamp())}"
                         offer_id = hashlib.md5(offer_source_key.encode('utf-8')).hexdigest()
-                    
+
+                    safe_offer_id = sanitize_sql_string(offer_id)
                     safe_cuisine = f"'{sanitize_sql_string(cuisine_type)}'" if cuisine_type else "NULL"
-                    
+
                     meta_payload = {
                         "offer_id": offer_id,
                         "type": "insert",
@@ -1681,7 +1707,7 @@ WHERE offer_id = '{offer_id}';
                     sql_block = f"""-- [GUI_START_{offer_id}]
 -- META: {meta_json}
 INSERT INTO dim_restaurants (restaurant_id, name, normalized_name, category, cuisine_type)
-VALUES ('{res_id}', '{safe_name}', '{norm_name}', '{category}', {safe_cuisine})
+VALUES ('{res_id}', '{safe_name}', '{norm_name}', '{safe_category}', {safe_cuisine})
 ON CONFLICT (restaurant_id) DO UPDATE SET 
     category = EXCLUDED.category, 
     cuisine_type = COALESCE(EXCLUDED.cuisine_type, dim_restaurants.cuisine_type);
@@ -1691,10 +1717,10 @@ INSERT INTO fact_offers (
     valid_days, discount_pct, expiration_date, address, conditions, scraped_at,
     d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo
 ) VALUES (
-    '{offer_id}',
+    '{safe_offer_id}',
     '{res_id}',
-    '{bank_id}',
-    '{card_type}',
+    '{safe_bank_id}',
+    '{safe_card_type}',
     'all',
     '{valid_days_str}',
     {discount_pct},
@@ -1712,42 +1738,50 @@ INSERT INTO fact_offers (
     d_jueves = EXCLUDED.d_jueves, d_viernes = EXCLUDED.d_viernes, d_sabado = EXCLUDED.d_sabado, d_domingo = EXCLUDED.d_domingo;
 -- [GUI_END_{offer_id}]
 """
-                
-                # Write/Update overrides file
-                if not os.path.exists(OVERRIDES_PATH):
-                    with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
-                        f.write(sql_block)
-                else:
-                    with open(OVERRIDES_PATH, 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    
-                    if edit_id:
-                        pattern = re.compile(r'--\s*\[GUI_START_(?:update_)?' + edit_id + r'\].*?--\s*\[GUI_END_(?:update_)?' + edit_id + r'\]\n?', re.DOTALL)
-                        if pattern.search(content):
-                            new_content = pattern.sub(sql_block + "\n", content)
+
+                with OVERRIDES_LOCK:
+                    # Write/Update overrides file
+                    if not os.path.exists(OVERRIDES_PATH):
+                        with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
+                            f.write(sql_block)
+                    else:
+                        with open(OVERRIDES_PATH, 'r', encoding='utf-8') as f:
+                            content = f.read()
+
+                        if edit_id:
+                            pattern = re.compile(
+                                r'--\s*\[GUI_START_(?:update_)?'
+                                + re.escape(edit_id)
+                                + r'\].*?--\s*\[GUI_END_(?:update_)?'
+                                + re.escape(edit_id)
+                                + r'\]\n?',
+                                re.DOTALL,
+                            )
+                            if pattern.search(content):
+                                new_content = pattern.sub(lambda _: sql_block + "\n", content)
+                            else:
+                                new_content = content + "\n" + sql_block
                         else:
                             new_content = content + "\n" + sql_block
-                    else:
-                        new_content = content + "\n" + sql_block
-                        
-                    with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
-                        f.write(new_content)
-                
-                status_msg = f"Oferta para '{name}' guardada correctamente."
-                
-                # Optional Pipeline Run
-                if run_pipeline:
-                    print(f"Re-consolidating database... running {RUN_V2_PATH}")
-                    result = subprocess.run(
-                        [sys.executable, RUN_V2_PATH],
-                        capture_output=True,
-                        text=True,
-                        encoding='utf-8'
-                    )
-                    if result.returncode == 0:
-                        status_msg += " Base de datos consolidada con éxito."
-                    else:
-                        status_msg += f" ADVERTENCIA: La consolidación falló: {result.stderr[:200]}"
+
+                        with open(OVERRIDES_PATH, 'w', encoding='utf-8') as f:
+                            f.write(new_content)
+
+                    status_msg = f"Oferta para '{name}' guardada correctamente."
+
+                    # Optional Pipeline Run
+                    if run_pipeline:
+                        print(f"Re-consolidating database... running {RUN_V2_PATH}")
+                        result = subprocess.run(
+                            [sys.executable, RUN_V2_PATH],
+                            capture_output=True,
+                            text=True,
+                            encoding='utf-8'
+                        )
+                        if result.returncode == 0:
+                            status_msg += " Base de datos consolidada con éxito."
+                        else:
+                            status_msg += f" ADVERTENCIA: La consolidación falló: {result.stderr[:200]}"
                 
                 self.send_response(303)
                 self.send_header('Location', f'/?status=success&message={quote(status_msg)}&bank_id={bank_id}')

@@ -2,6 +2,10 @@
 Run Santander Scraper locally and save to JSON file.
 Santander scraper already saves to dags/json/santander.json in its finally block.
 """
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import santander_scraper
 
 if __name__ == "__main__":

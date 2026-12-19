@@ -20,10 +20,6 @@ from airflow.operators.python import PythonOperator
 # Banks with real scraping implemented
 LIVE_BANKS = ["santander", "bancoestado", "bice", "scotiabank", "bci", "bancochile", "cencosud", "falabella", "internacional", "ripley", "itau", "bancosecurity", "entel", "liderbci", "mach", "coopeuch", "wom", "copec_pay"]
 
-
-# Banks still pending implementation
-STUB_BANKS = []
-
 # M4: Configurable Empty Payload Policy & Timeout
 ALLOW_EMPTY_PARSED = os.environ.get("PF_SCRAPE_ALLOW_EMPTY", "")
 SCRAPE_ALLOW_EMPTY = {b.strip() for b in ALLOW_EMPTY_PARSED.split(",") if b.strip()}
@@ -205,8 +201,3 @@ with DAG(
         start >> bancochile_task >> audit
         
     audit >> end
-
-    # Stub tasks (placeholder until implementation)
-    for bank in STUB_BANKS:
-        task = EmptyOperator(task_id=f"scrape_{bank}")
-        start >> task >> audit >> end

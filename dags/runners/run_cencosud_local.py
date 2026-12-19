@@ -1,9 +1,13 @@
 import json
 import logging
+import os
+import sys
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.chrome.options import Options
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cencosud_scraper
 
 # Configure Logging
@@ -25,7 +29,6 @@ cencosud_scraper.setup_driver = setup_local_driver
 
 
 if __name__ == "__main__":
-    import os
     logger.info("Starting Local Cencosud Scraper Run...")
     items = cencosud_scraper.scrape_cencosud()
     if items:
