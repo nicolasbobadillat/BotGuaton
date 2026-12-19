@@ -9,14 +9,21 @@ plugins/
 
 # Data / heavy artifacts
 *.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+*.xlsx
+~$*
 *.png
 *.jpg
 *.jpeg
 *.html
 out.txt
 
-# Optional local raw outputs
+# Optional local raw outputs & scratch
 dags/json/
+dags/portfolio/json/
+dags/*.json
+scratch/
 
 # IDE
 .vscode/
@@ -49,17 +56,26 @@ dags/cencosud_scraper.py
 dags/bancochile_scraper.py
 dags/internacional_scraper.py
 dags/run_bancoestado_local.py
+dags/bancosecurity_scraper.py
+dags/coopeuch_scraper.py
+dags/copec_pay_scraper.py
+dags/entel_scraper.py
+dags/liderbci_scraper.py
+dags/mach_scraper.py
+dags/wom_scraper.py
 
 # Optional: exclude logs inside dags/ portfolio if any
 dags/*.log
 dags/*.txt
 
 # --- PORTFOLIO CLEANUP (REMOVING CLUTTER) ---
-# Exclude internal/migration-only notes
+# Exclude internal/migration-only notes & local-only helpers
 ONBOARDING_SOURCE.md
 README_SOURCE.md
 docs/COPIED_FILES.md
 docs/DEV_HANDOFF.md
+compactar_docker.bat
+dags/botguaton_publish_ops_dags/
 
 # Exclude scraper-specific development changelogs and debugging logs
 dags/CHANGELOG_*.md

@@ -100,6 +100,8 @@ def fetch_diff_details(date, diff_type):
                         THEN CONCAT('Descuento: ', COALESCE(CAST(d.prev_discount_pct AS VARCHAR), 'N/A'), '% -> ', COALESCE(CAST(d.discount_pct AS VARCHAR), 'N/A'), '%')
                     WHEN d.prev_valid_days IS DISTINCT FROM d.valid_days 
                         THEN CONCAT('Días: ', COALESCE(d.prev_valid_days, 'N/A'), ' -> ', COALESCE(d.valid_days, 'N/A'))
+                    WHEN d.prev_card_type_id IS DISTINCT FROM d.card_type_id
+                        THEN CONCAT('Tarjeta: ', COALESCE(d.prev_card_type_id, 'N/A'), ' -> ', COALESCE(d.card_type_id, 'N/A'))
                     ELSE 'Otra condición'
                 END as que_cambio
             FROM diff_offers d

@@ -11,8 +11,12 @@ beautifulsoup4
 lxml
 playwright
 playwright-stealth
+camoufox
 gspread
 oauth2client
 sqlalchemy
 google-genai
 pyTelegramBotAPI
+Pillow
+instagrapi
+pilmoji

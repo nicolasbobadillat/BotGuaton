@@ -52,12 +52,15 @@ def build_duckdb(
                 con.execute("""
                     INSERT INTO offers_snapshot
                         (snapshot_date, run_id, offer_id, restaurant_id, bank_id,
-                         card_type_id, location_id, valid_days, discount_pct, discount_cap)
+                         card_type_id, location_id, valid_days, discount_pct, discount_cap, online,
+                         d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
                     SELECT
                         CAST(? AS DATE), ?,
                         offer_id, restaurant_id, bank_id, card_type_id,
-                        location_id, valid_days, discount_pct, discount_cap
+                        location_id, valid_days, discount_pct, discount_cap, online,
+                        d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo
                     FROM fact_offers
+
                 """, [snapshot_date, run_id])
                 print(f"📸 Snapshot: {row_count} offers saved for {snapshot_date}")
             else:
@@ -66,10 +69,11 @@ def build_duckdb(
         # 2b. Clear fact_offers AFTER snapshot to avoid FK violations during rebuild
         con.execute("DELETE FROM fact_offers")
 
-        # 3. Run transformers
+        # 3. Run transformers (auto-commit per file; DB is rebuilt from scratch
+        #    so a single giant transaction is unnecessary and causes transient
+        #    PK collisions with TEMP TABLE + DELETE + INSERT patterns in DuckDB)
         transformers_dir = os.path.join(sql_dir, 'transformers')
         errors = []
-        con.execute('BEGIN TRANSACTION;')
         import json
         for sql_file in sorted(os.listdir(transformers_dir)):
             if not sql_file.endswith('.sql'):
@@ -95,9 +99,7 @@ def build_duckdb(
                 errors.append(f"{sql_file}: {e}")
 
         if errors:
-            con.execute('ROLLBACK;')
             raise RuntimeError('Transformer failures: ' + ' | '.join(errors))
-        con.execute('COMMIT;')
     finally:
         con.close()
 

@@ -1,7 +1,15 @@
 """
 pf_orchestrator_duckdb - MinIO -> SQL transformers -> DuckDB.
 """
+import sys
+from pathlib import Path
 from datetime import datetime, timedelta
+import pendulum
+
+_portfolio_root = str(Path(__file__).resolve().parents[1])
+if _portfolio_root not in sys.path:
+    sys.path.insert(0, _portfolio_root)
+
 from airflow import DAG
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.operators.python import PythonOperator
@@ -13,11 +21,13 @@ default_args = {
     "retry_delay": timedelta(minutes=5),
 }
 
+local_tz = pendulum.timezone("America/Santiago")
+
 with DAG(
     dag_id="pf_orchestrator_duckdb",
     default_args=default_args,
-    start_date=datetime(2026, 3, 1),
-    schedule="@daily",
+    start_date=datetime(2026, 3, 1, tzinfo=local_tz),
+    schedule=None,  # Desactivado: el flujo único de las 20:00 hrs lo orquesta ops/run_full_flow.py desde el host
     catchup=False,
     tags=["portfolio", "pf", "duckdb"],
     doc_md="Scrape -> DuckDB using SQL transformers.",
@@ -27,6 +37,8 @@ with DAG(
         task_id="trigger_scrape",
         trigger_dag_id="pf_scrape_daily",
         wait_for_completion=True,
+        execution_timeout=timedelta(hours=4),
+        poke_interval=30,
         conf={
             "pf_dt": "{{ ds }}",
             "pf_run_id": "{{ run_id }}",
@@ -90,6 +102,48 @@ with DAG(
         }
         upload_ops_report(report, context["ds"], dag_run.run_id)
 
+    def _generate_verification_reports(**context):
+        import subprocess
+        import os
+        from datetime import datetime, timedelta
+        if "data_interval_end" in context:
+            target_dt = context["data_interval_end"].in_timezone("America/Santiago").add(days=1)
+        else:
+            ds_dt = datetime.strptime(context["ds"], "%Y-%m-%d")
+            target_dt = ds_dt + timedelta(days=2)
+        pf_dt = target_dt.to_date_string()
+        
+        possible_paths = [
+            "/opt/airflow/botguaton_publish_ops/ops/generate_report.py",
+            "/opt/airflow/dags/botguaton_publish_ops/ops/generate_report.py",
+            str(Path(__file__).resolve().parents[3] / "botguaton_publish_ops" / "ops" / "generate_report.py"),
+        ]
+        script_path = None
+        for p in possible_paths:
+            if os.path.exists(p):
+                script_path = p
+                break
+            
+        if script_path:
+            DAYS_MAP = {
+                0: "lunes", 1: "martes", 2: "miercoles", 3: "jueves",
+                4: "viernes", 5: "sabado", 6: "domingo"
+            }
+            day_name = DAYS_MAP[target_dt.weekday()]
+            category = f"restaurantes_{day_name}"
+            
+            cmd = ["python", script_path, "--date", pf_dt, "--category", category]
+            print(f"Generando reportes CSV y HTML ejecutando: {' '.join(cmd)}")
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            print("--- SALIDA GENERATE_REPORT ---")
+            print(result.stdout)
+            print("--- ERRORES GENERATE_REPORT ---")
+            print(result.stderr)
+            if result.returncode != 0:
+                print(f"[WARN] generate_report.py fallo con codigo {result.returncode}")
+        else:
+            print(f"[ERROR] No se encontro el script generate_report.py en {script_path}")
+
     notify_failure = PythonOperator(
         task_id="notify_failure",
         python_callable=_notify_failure,
@@ -102,9 +156,25 @@ with DAG(
         trigger_rule="all_done",
     )
 
+    generate_verification_reports = PythonOperator(
+        task_id="generate_verification_reports",
+        python_callable=_generate_verification_reports,
+        trigger_rule="all_success",
+    )
+
+    trigger_publish_ops = TriggerDagRunOperator(
+        task_id="trigger_publish_ops",
+        trigger_dag_id="pf_publish_ops_daily",
+        wait_for_completion=False,
+        conf={
+            "pf_dt": "{{ data_interval_end.in_timezone('America/Santiago').add(days=1).to_date_string() }}",
+            "pf_run_id": "{{ run_id }}",
+        },
+    )
+
     trigger_scrape >> trigger_duckdb >> trigger_diff_duckdb
 
     for t in [trigger_scrape, trigger_duckdb, trigger_diff_duckdb]:
         t >> notify_failure
 
-    trigger_diff_duckdb >> generate_ops_report
+    trigger_diff_duckdb >> generate_verification_reports >> trigger_publish_ops >> generate_ops_report

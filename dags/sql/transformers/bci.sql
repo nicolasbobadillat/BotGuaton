@@ -1,4 +1,4 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- 2. POBLAR fact_offers - BCI
 -- =============================================================================
 -- Transformer robusto para BCI con detección automática de locaciones y tipos de tarjeta
@@ -6,7 +6,7 @@
 
 DELETE FROM fact_offers WHERE bank_id = 'bci';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo, scraped_at)
 WITH processed_data AS (
     SELECT 
         clean_title,
@@ -198,13 +198,24 @@ SELECT
     url as source_url,
     image_url,
     COALESCE(NULLIF(location, 'Ver sitio'), dl.commune, 'Santiago') as address,
+    unnested_day = 'Lunes' as d_lunes,
+    unnested_day = 'Martes' as d_martes,
+    unnested_day IN ('Miércoles', 'Miercoles') as d_miercoles,
+    unnested_day = 'Jueves' as d_jueves,
+    unnested_day = 'Viernes' as d_viernes,
+    unnested_day IN ('Sábado', 'Sabado') as d_sabado,
+    unnested_day = 'Domingo' as d_domingo,
     scraped_at
 FROM processed_data sub
 LEFT JOIN dim_locations dl ON (
-    -- Únete por la locación explícita (si no es genérica)
-    (sub.location NOT IN ('Ver sitio', 'En locales', 'Presencial') AND lower(strip_accents(sub.location)) ILIKE '%' || lower(strip_accents(dl.commune)) || '%') OR
-    -- O por el slug de la URL (normalizando para que "las-condes" coincida con "las condes")
-    (regexp_replace(lower(sub.url), '[^a-z]', '', 'g') ILIKE '%' || regexp_replace(lower(strip_accents(dl.commune)), '[^a-z]', '', 'g') || '%' AND length(dl.commune) > 4) OR
+    -- Únete por la locación explícita (si no es genérica; incluye corrección de typo "viitacura")
+    (sub.location NOT IN ('Ver sitio', 'En locales', 'Presencial') AND replace(lower(strip_accents(sub.location)), 'viitacura', 'vitacura') ILIKE '%' || lower(strip_accents(dl.commune)) || '%') OR
+    -- O por el slug de la URL (normalizando para que "las-condes" coincida con "las condes" y typo "viitacura")
+    (replace(regexp_replace(lower(sub.url), '[^a-z]', '', 'g'), 'viitacura', 'vitacura') ILIKE '%' || regexp_replace(lower(strip_accents(dl.commune)), '[^a-z]', '', 'g') || '%' AND length(dl.commune) > 4) OR
+    -- O por Barrio Italia -> Providencia
+    (dl.location_id = 'prov' AND (lower(sub.url) ILIKE '%barrio-italia%' OR lower(strip_accents(coalesce(sub.location, ''))) ILIKE '%barrio italia%')) OR
+    -- O por el nombre del restaurante cuando menciona explícitamente una comuna (ej. "La Hacienda de Machalí")
+    (sub.location IN ('Ver sitio', 'En locales', 'Presencial') AND dl.location_id != 'stgo' AND length(dl.commune) > 4 AND lower(strip_accents(sub.title)) ILIKE '%' || lower(strip_accents(dl.commune)) || '%') OR
     -- Especial para casos como 'all'
     (dl.location_id = 'all' AND regexp_matches(upper(sub.title), '(MCDONALD|KFC|JUAN MAESTRO|CHINA WOK|WENDY|DOMINO|DUNKIN|SUSHI BLUES|VOLKA|YOGEN FRUZ|MELT|BURGER KING|DOGGIS|PAPA JOHN|PIZZA HUT|SUBWAY|TARRAGONA|LITTLE CAESAR|LE VICE|STARBUCKS|CARL|TOMMY|TACO BELL|VELVET BAKERY|BURGERBEEF|HAPPY BOX)'))
 )

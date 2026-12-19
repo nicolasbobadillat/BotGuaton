@@ -9,6 +9,8 @@ Configurable via environment variables:
 
 Defaults resolve to local repo paths so existing usage is unchanged.
 """
+import sys
+sys.stdout.reconfigure(encoding='utf-8')
 import duckdb
 import pandas as pd
 import os
@@ -17,9 +19,10 @@ import os
 # Paths – configurable by env, with local-repo defaults
 # ---------------------------------------------------------------------------
 BASE_DIR        = os.path.dirname(os.path.abspath(__file__))
-SQL_DIR         = os.environ.get('SQL_BASE_PATH',  os.path.join(BASE_DIR, 'sql'))
-DB_PATH         = os.environ.get('DUCKDB_PATH',    os.path.join(os.path.dirname(BASE_DIR), 'datitos_nam.duckdb'))
-JSON_BASE_PATH  = os.environ.get('JSON_BASE_PATH', os.path.join(BASE_DIR, 'json'))
+PROJECT_ROOT    = os.path.dirname(BASE_DIR) # Assumes script is in PROJECT_ROOT/dags/
+SQL_DIR         = os.environ.get('SQL_BASE_PATH',  os.path.join(PROJECT_ROOT, 'dags', 'sql'))
+DB_PATH         = os.environ.get('DUCKDB_PATH',    os.path.join(PROJECT_ROOT, 'dags', 'datitos_nam.duckdb'))
+JSON_BASE_PATH  = os.environ.get('JSON_BASE_PATH', os.path.join(PROJECT_ROOT, 'dags', 'json'))
 
 # Normalise to forward-slash (DuckDB on Windows needs this)
 JSON_BASE_PATH = JSON_BASE_PATH.replace('\\', '/')
@@ -70,24 +73,56 @@ con.execute("BEGIN TRANSACTION;")
 
 TRANSFORMERS_DIR = os.path.join(SQL_DIR, 'transformers')
 errors = []
+import json
 for sql_file in sorted(os.listdir(TRANSFORMERS_DIR)):
-    if sql_file.endswith('.sql'):
+    if sql_file.endswith('.sql') and sql_file not in ['zz_02_overrides.sql', 'zz_03_normalize_days.sql']:
+        # Skip if the corresponding JSON is explicitly an empty list
+        bank_name = sql_file.replace('.sql', '')
+        # Check special case for 00_restaurants
+        if bank_name != '00_restaurants':
+            json_file = os.path.join(JSON_BASE_PATH, f"{bank_name}.json")
+            if os.path.exists(json_file):
+                try:
+                    with open(json_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                    if not data:
+                        print(f"Skipping transformer: {sql_file} because {bank_name}.json is empty.")
+                        continue
+                except Exception:
+                    pass
+
         print(f"Running transformer: {sql_file}")
         sql = read_sql(os.path.join(TRANSFORMERS_DIR, sql_file))
         try:
             con.execute(sql)
         except Exception as e:
-            print(f"❌ Error in {sql_file}: {e}")
+            print(f"[Error] Error in {sql_file}: {e}")
             errors.append(sql_file)
 
 if errors:
-    print(f"\n⚠️ {len(errors)} transformer(s) failed: {errors}")
+    print(f"\n[Warning] {len(errors)} transformer(s) failed: {errors}")
     print("Rolling back transaction. Database remains unmodified.")
     con.execute("ROLLBACK;")
     exit(1)
 else:
-    print("\nAll transformers executed successfully. Committing transaction.")
+    print("\n[OK] Base transformers executed successfully. Committing first transaction.")
     con.execute("COMMIT;")
+    
+print("\n--- Executing Overrides Transactions ---")
+con.execute("BEGIN TRANSACTION;")
+for sql_file in ['zz_02_overrides.sql', 'zz_03_normalize_days.sql']:
+    print(f"Running overrides: {sql_file}")
+    sql = read_sql(os.path.join(TRANSFORMERS_DIR, sql_file))
+    try:
+        con.execute(sql)
+    except Exception as e:
+        print(f"[Error] Error in {sql_file}: {e}")
+        print("Rolling back overrides transaction.")
+        con.execute("ROLLBACK;")
+        exit(1)
+
+print("\n[OK] Overrides executed successfully. Committing second transaction.")
+con.execute("COMMIT;")
 
 # Show stats
 print("\n--- Database Stats ---")
@@ -137,4 +172,4 @@ con.close()
 #   - zz_02_overrides.sql       (corrections)
 # No need for external manual_inserts.py anymore.
 
-print("\n✓ Done!")
+print("\n[OK] Done!")

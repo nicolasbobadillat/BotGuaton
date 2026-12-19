@@ -4,14 +4,22 @@ pf_scrape_daily – Daily scraping pipeline.
 Phase 3 pilot: Santander is the only bank with real scraping logic.
 Other banks remain as stubs (EmptyOperator) until later phases.
 """
+import os
+import sys
+from pathlib import Path
 from datetime import datetime, timedelta
+
+_portfolio_root = str(Path(__file__).resolve().parents[1])
+if _portfolio_root not in sys.path:
+    sys.path.insert(0, _portfolio_root)
+
 from airflow import DAG
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
-import os
 
 # Banks with real scraping implemented
-LIVE_BANKS = ["santander", "bancoestado", "bice", "scotiabank", "bci", "bancochile", "cencosud", "falabella", "internacional", "ripley", "itau"]
+LIVE_BANKS = ["santander", "bancoestado", "bice", "scotiabank", "bci", "bancochile", "cencosud", "falabella", "internacional", "ripley", "itau", "bancosecurity", "entel", "liderbci", "mach", "coopeuch", "wom", "copec_pay"]
+
 
 # Banks still pending implementation
 STUB_BANKS = []
@@ -23,7 +31,7 @@ TIMEOUT_MIN = int(os.environ.get("PF_SCRAPE_TIMEOUT_MIN", "25"))
 
 default_args = {
     "owner": "portfolio",
-    "retries": 2,
+    "retries": 3,
     "retry_delay": timedelta(minutes=5),
 }
 
@@ -52,7 +60,15 @@ def _scrape_and_upload(bank: str, **context):
         "internacional": scraper_adapter.scrape_internacional,
         "ripley": scrape_ripley,
         "itau": scrape_itau,
+        "bancosecurity": scraper_adapter.scrape_bancosecurity,
+        "entel": scraper_adapter.scrape_entel,
+        "liderbci": scraper_adapter.scrape_liderbci,
+        "mach": scraper_adapter.scrape_mach,
+        "coopeuch": scraper_adapter.scrape_coopeuch,
+        "wom": scraper_adapter.scrape_wom,
+        "copec_pay": scraper_adapter.scrape_copec_pay,
     }
+
     scraper_fn = scrapers[bank]
 
     # Resolve context
@@ -136,19 +152,61 @@ with DAG(
     # Live tasks (real scraping + MinIO upload)
     prev_task = start
     for bank in LIVE_BANKS:
+        if bank in ["falabella", "bancochile", "bice"]:
+            continue
+            
         task = PythonOperator(
             task_id=f"scrape_{bank}",
             python_callable=_scrape_and_upload,
             op_kwargs={"bank": bank},
             execution_timeout=timedelta(minutes=TIMEOUT_MIN),
+            trigger_rule="all_done",  # Continue even if previous bank failed
         )
         prev_task >> task
         prev_task = task
         
-    prev_task >> audit >> end
+    prev_task >> audit
+    
+    # SIMULTANEOUS / PARALLEL TASKS (Requested by User)
+    if "falabella" in LIVE_BANKS:
+        falabella_task = PythonOperator(
+            task_id="scrape_falabella",
+            python_callable=_scrape_and_upload,
+            op_kwargs={"bank": "falabella"},
+            execution_timeout=timedelta(minutes=TIMEOUT_MIN),
+        )
+        start >> falabella_task >> audit
+
+    if "bice" in LIVE_BANKS:
+        bice_task = PythonOperator(
+            task_id="scrape_bice",
+            python_callable=_scrape_and_upload,
+            op_kwargs={"bank": "bice"},
+            execution_timeout=timedelta(minutes=TIMEOUT_MIN),
+        )
+        if "bancochile" in LIVE_BANKS:
+            bancochile_task = PythonOperator(
+                task_id="scrape_bancochile",
+                python_callable=_scrape_and_upload,
+                op_kwargs={"bank": "bancochile"},
+                execution_timeout=timedelta(minutes=TIMEOUT_MIN),
+                trigger_rule="all_done",
+            )
+            start >> bice_task >> bancochile_task >> audit
+        else:
+            start >> bice_task >> audit
+    elif "bancochile" in LIVE_BANKS:
+        bancochile_task = PythonOperator(
+            task_id="scrape_bancochile",
+            python_callable=_scrape_and_upload,
+            op_kwargs={"bank": "bancochile"},
+            execution_timeout=timedelta(minutes=TIMEOUT_MIN),
+        )
+        start >> bancochile_task >> audit
+        
+    audit >> end
 
     # Stub tasks (placeholder until implementation)
-    # Stub tasks just hook up in parallel since they do nothing
     for bank in STUB_BANKS:
         task = EmptyOperator(task_id=f"scrape_{bank}")
         start >> task >> audit >> end

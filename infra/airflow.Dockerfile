@@ -12,7 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN export PYTHONPATH=$(find /home/airflow/.local/lib -name "site-packages" | head -n 1) && \
-    /home/airflow/.local/bin/playwright install-deps chromium
+    /home/airflow/.local/bin/playwright install-deps chromium firefox
 
 USER airflow
-RUN playwright install chromium
+RUN playwright install chromium && \
+    python -m camoufox sync && \
+    python -m camoufox set official/stable/135.0.1-beta.24 && \
+    python -m camoufox fetch

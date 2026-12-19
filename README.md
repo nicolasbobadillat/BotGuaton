@@ -22,7 +22,8 @@ Todo el proyecto se resume en una cadena de 4 pasos:
 1. **Los Recolectores (Scrapers en Python):** Tengo un script programado para cada banco. Abren Chrome invisiblemente, hacen click en "Ver más promociones" y copian el título, descuento y días. Esta info cruda la tiran en archivos de texto (`.json`).
 2. **El Diccionario Traductor (ETL - Transformers):** Cada banco escribe las cosas a su pinta (unos escriben "Macdonald", otros "McDonald's"). El ELT lee los `.json`, corrige la ortografía, limpia la gramática, estandariza los nombres y detecta si un antojo al paso o restaurante.
 3. **El Eliminador de Duplicados:** A veces una cadena tiene 40 locales y el banco las sube como 40 promociones separadas. La máquina detecta esto y las fusiona en una sola oferta que dice *Aplica en Todas las Sucursales* para no ensuciarnos la visibilidad.
-4. **DuckDB:** Toda esta masa limpia se empaqueta en un archivo ultraligero  `datitos_nam.duckdb`. Esta base de datos es el núcleo del proyecto y el producto final consumible.
+4. **DuckDB:** Toda esta masa limpia se empaqueta en un archivo ultraligero `datitos_nam.duckdb`. Esta base de datos es el núcleo del proyecto y el producto final consumible.
+   > **⚠️ IMPORTANTE - UBICACIÓN DE LA BASE DE DATOS:** La única base de datos oficial del proyecto vive en `dags/datitos_nam.duckdb` (que es la que usa Airflow mediante Docker). **Nunca** debes generar o usar una copia en la carpeta raíz (`/datitos_nam_portfolio/datitos_nam.duckdb`), ya que esto generará bloqueos por procesos paralelos (Locks) y mostrará datos desactualizados en Streamlit.
 
 ---
 

@@ -1,10 +1,10 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- 7. POBLAR fact_offers - RIPLEY
 -- =============================================================================
 
 DELETE FROM fact_offers WHERE bank_id = 'ripley';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, scraped_at, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
 WITH raw_data AS (
     SELECT * FROM read_json_auto('{{JSON_BASE_PATH}}/ripley.json', columns={
         'bank': 'VARCHAR',
@@ -158,7 +158,85 @@ SELECT
     url as source_url,
     image_url,
     raw_location as address,
-    scraped_at
+    scraped_at,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) = 'Lunes' as d_lunes,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) = 'Martes' as d_martes,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) IN ('Miércoles', 'Miercoles') as d_miercoles,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) = 'Jueves' as d_jueves,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) = 'Viernes' as d_viernes,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) IN ('Sábado', 'Sabado') as d_sabado,
+    (CASE 
+        WHEN lower(day_unnested) = 'lunes' THEN 'Lunes'
+        WHEN lower(day_unnested) = 'martes' THEN 'Martes'
+        WHEN lower(day_unnested) IN ('miércoles', 'miercoles') THEN 'Miércoles'
+        WHEN lower(day_unnested) = 'jueves' THEN 'Jueves'
+        WHEN lower(day_unnested) = 'viernes' THEN 'Viernes'
+        WHEN lower(day_unnested) IN ('sábado', 'sabado') THEN 'Sábado'
+        WHEN lower(day_unnested) = 'domingo' THEN 'Domingo'
+        WHEN lower(day_unnested) LIKE '%todos los%' THEN 'Todos los días'
+        ELSE day_unnested
+    END) = 'Domingo' as d_domingo
 FROM processed_data
+QUALIFY row_number() OVER (PARTITION BY offer_id ORDER BY scraped_at DESC) = 1
 ON CONFLICT (offer_id) DO NOTHING;
 

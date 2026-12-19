@@ -1,10 +1,10 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- 11. POBLAR fact_offers - ITAU
 -- =============================================================================
 
 DELETE FROM fact_offers WHERE bank_id = 'itau';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
 WITH raw_itau AS (
     SELECT 
         json_extract_string(row_to_json(t), '$.title') as title,
@@ -17,6 +17,7 @@ WITH raw_itau AS (
         json_extract_string(row_to_json(t), '$.scraped_at') as scraped_at,
         json_extract_string(row_to_json(t), '$.location') as raw_location,
         json_extract_string(row_to_json(t), '$.commune') as raw_commune,
+        COALESCE(json_extract_string(row_to_json(t), '$.card_type'), 'general') as raw_card_type,
         COALESCE(json_extract_string(row_to_json(t), '$.recurrence'), '') as recurrence,
         json_extract_string(row_to_json(t), '$.expiration_date') as expiration_date
     FROM read_json_auto('{{JSON_BASE_PATH}}/itau.json') t
@@ -150,6 +151,7 @@ grouped_itau AS (
         -- Aggregate conditions to look for both Legend and Black within the same group
         string_agg(raw_conditions || ' ' || raw_description, ' | ') as combined_conditions,
         -- Pick any valid auxiliary data for the group
+        MAX(raw_card_type) as raw_card_type,
         MAX(scraped_at) as scraped_at,
         MAX(url) as url,
         MAX(image_url) as image_url,
@@ -177,11 +179,11 @@ SELECT
     md5(concat('itau', title, discount_pct, valid_days, location)) as offer_id,
     restaurant_id,
     'itau' as bank_id,
-    -- Card type detection: look for positive mentions of Legend/Black
-    -- Pattern: "Tarjetas Legend, Black y Signature" = both positive
-    -- Pattern: "Tarjetas Legend... (excluye ...black...)" = Legend only (Black is excluded)
-    -- We check if Black/Legend appear in "titulares de Tarjetas [list]" (positive context)
+    -- Card type detection: prioritize scraper-extracted raw_card_type
     CASE 
+        WHEN lower(raw_card_type) = 'legend_black' THEN 'itau_combined'
+        WHEN lower(raw_card_type) = 'legend' THEN 'itau_legend'
+        WHEN lower(raw_card_type) = 'black' THEN 'itau_black'
         WHEN regexp_matches(combined_conditions, '(?i)Tarjetas\s+(Legend[,\s]+Black|Black[,\s]+Legend)')
           OR (regexp_matches(combined_conditions, '(?i)Tarjetas\s+Legend') AND regexp_matches(combined_conditions, '(?i)Tarjetas\s+Black'))
         THEN 'itau_combined'
@@ -235,7 +237,14 @@ SELECT
             ELSE NULL
         END
     ) as expiration_date,
-    scraped_at
+    scraped_at,
+    valid_days = 'Lunes' as d_lunes,
+    valid_days = 'Martes' as d_martes,
+    valid_days IN ('Miércoles', 'Miercoles') as d_miercoles,
+    valid_days = 'Jueves' as d_jueves,
+    valid_days = 'Viernes' as d_viernes,
+    valid_days IN ('Sábado', 'Sabado') as d_sabado,
+    valid_days = 'Domingo' as d_domingo
 FROM grouped_itau p
 WHERE title NOT ILIKE '%Penguin%'
   AND title NOT ILIKE '%Perry Ellis%'

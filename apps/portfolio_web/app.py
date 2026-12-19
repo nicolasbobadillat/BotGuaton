@@ -33,10 +33,14 @@ st.title("🍔 Datitos NAM Portfolio (MVP)")
 # ---------------------------------------------------------------------------
 # Config & MinIO Connection
 # ---------------------------------------------------------------------------
-MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", "localhost:9000")
+IS_DOCKER = os.path.exists("/.dockerenv")
+DEFAULT_MINIO = "pf-minio:9000" if IS_DOCKER else "localhost:9100"
+
+MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", DEFAULT_MINIO)
 MINIO_ACCESS_KEY = os.environ.get("MINIO_ROOT_USER", "minioadmin")
 MINIO_SECRET_KEY = os.environ.get("MINIO_ROOT_PASSWORD", "minioadmin")
 PUBLIC_BUCKET = os.environ.get("PF_BUCKET_PUBLIC", "nam-pf-public")
+DIFF_BUCKET = os.environ.get("PF_BUCKET_DIFF", "nam-pf-diff")
 
 @st.cache_resource
 def get_minio_client():
@@ -49,27 +53,23 @@ def get_minio_client():
 
 @st.cache_data(ttl=300)
 def get_available_banks():
-    """List available banks by exploring the 'latest/' prefix in MinIO."""
+    """List available banks by querying DuckDB directly."""
+    con, db_status = get_duckdb_connection()
+    if con is None:
+        st.sidebar.error(f"Error connecting to DuckDB: {db_status}")
+        return []
     try:
-        client = get_minio_client()
-        objects = client.list_objects(PUBLIC_BUCKET, prefix="latest/", recursive=False)
-        banks = []
-        for obj in objects:
-            if obj.is_dir or obj.object_name.endswith("/"):
-                # Extract 'bank' from 'latest/bank/'
-                parts = obj.object_name.strip("/").split("/")
-                if len(parts) >= 2:
-                    banks.append(parts[1])
-        return sorted(list(set(banks)))
+        df = con.execute("SELECT DISTINCT bank_id FROM fact_offers").df()
+        return sorted(df["bank_id"].tolist())
     except Exception as e:
-        st.sidebar.error(f"Error discovering banks: {e}")
+        st.sidebar.error(f"Error querying banks: {e}")
         return []
 
 @st.cache_data(ttl=120)
-def fetch_json(key):
+def fetch_json(key, bucket=PUBLIC_BUCKET):
     try:
         client = get_minio_client()
-        response = client.get_object(PUBLIC_BUCKET, key)
+        response = client.get_object(bucket, key)
         data = json.loads(response.read().decode("utf-8"))
         response.close()
         response.release_conn()
@@ -83,15 +83,17 @@ def fetch_json(key):
 # Sidebar & Discovery
 # ---------------------------------------------------------------------------
 st.sidebar.header("Configuration")
+st.sidebar.caption(f"🔌 MinIO: `{MINIO_ENDPOINT}`")
+
 available_banks = get_available_banks()
 
 if not available_banks:
-    st.error("❌ No banks found in 'latest/' prefix of MinIO. Ensure the pipeline has published at least one bank.")
+    st.error("❌ No banks/partners found in DuckDB. Please ensure the pipeline has built the database.")
     st.stop()
 
-bank_options = ["All Banks"] + available_banks
-bank = st.sidebar.selectbox("Select Bank", bank_options)
-prefix = f"latest/{bank}" if bank != "All Banks" else "latest"
+bank_options = ["Todos"] + available_banks
+bank = st.sidebar.selectbox("Seleccionar Institución / Partner", bank_options)
+prefix = f"latest/{bank}" if bank != "Todos" else "latest"
 
 # ---------------------------------------------------------------------------
 # Data Loading
@@ -107,14 +109,15 @@ with st.spinner(f"Loading data for {bank}..."):
     base_query = """
         SELECT f.bank_id, r.name as title, f.discount_pct, f.valid_days, 
                l.commune as location, c.card_name as card_type, 
-               f.discount_cap, f.expiration_date
+               f.discount_cap, f.expiration_date, f.online,
+               f.d_lunes, f.d_martes, f.d_miercoles, f.d_jueves, f.d_viernes, f.d_sabado, f.d_domingo
         FROM fact_offers f
         JOIN dim_restaurants r ON f.restaurant_id = r.restaurant_id
         JOIN dim_locations l ON f.location_id = l.location_id
         JOIN dim_card_types c ON f.card_type_id = c.card_type_id
     """
     
-    if bank == "All Banks":
+    if bank == "Todos":
         total_offers = 0
         all_qa = True
         for b in available_banks:
@@ -137,20 +140,45 @@ with st.spinner(f"Loading data for {bank}..."):
         query = base_query + f" WHERE f.bank_id = '{bank}'"
         df = con.execute(query).df()
         
-        # Mandatory
+        # Mandatory metadata for scraper banks, optional for manual ones
         metadata = fetch_json(f"{prefix}/metadata.json")
         if metadata:
             metadata["record_count"] = len(df)
+        else:
+            # Fallback for manual sources (Copec, WOM, etc)
+            metadata = {
+                "record_count": len(df),
+                "qa_passed": True,  # Assumed manual validation
+                "published_at": "Manual Source"
+            }
             
         # Optional
         qa_report = fetch_json(f"{prefix}/qa_report.json")
-        diff_summary = fetch_json(f"{prefix}/diff_summary.json")
+        
+        # DuckDB Diff Loading (nam-pf-diff)
+        diff_summary = None
+        if metadata and "dag_run_id" in metadata:
+            run_id = metadata.get("dag_run_id")
+            published_at = metadata.get("published_at")
+            
+            diff_date = None
+            if published_at and "T" in published_at:
+                diff_date = published_at.split("T")[0]
+            elif run_id:
+                import re
+                match = re.search(r'(\d{4}-\d{2}-\d{2})', run_id)
+                if match:
+                    diff_date = match.group(1)
+                    
+            if run_id and diff_date:
+                diff_key = f"duckdb/dt={diff_date}/run_id={run_id}/diff_summary.json"
+                diff_summary = fetch_json(diff_key, bucket=DIFF_BUCKET)
 
 if df is None:
     st.error(f"⚠️ Database query failed.")
     st.stop()
 if metadata is None:
-    st.error(f"⚠️ Metadata missing from MinIO.")
+    st.error(f"⚠️ Metadata missing and fallback failed.")
     st.stop()
 
 # ---------------------------------------------------------------------------
@@ -189,33 +217,46 @@ st.subheader("🛍️ Offers Catalog")
 # Filters
 f_col1, f_col2, f_col3, f_col4 = st.columns(4)
 title_q = f_col1.text_input("Search Title", "")
-loc_q = f_col2.text_input("Search Location", "")
 
-card_types = sorted(df["card_type"].dropna().unique().tolist())
+loc_list = sorted([str(x) for x in df["location"].dropna().unique().tolist() if x])
+loc_q = f_col2.multiselect("Search Location (Commune)", options=loc_list, default=[])
+
+card_types = sorted([str(x) for x in df["card_type"].dropna().unique().tolist() if x])
 card_q = f_col3.multiselect("Card Type", options=card_types, default=[])
 
-days_column = "valid_days" if "valid_days" in df.columns else None
-if days_column:
-    days_types = sorted([d for d in df[days_column].unique().tolist() if pd.notna(d) and d != ""])
-    days_q = f_col4.multiselect("Valid Days", options=days_types, default=[])
-else:
-    days_q = []
+weekdays = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+days_q = f_col4.multiselect("Valid on Day(s)", options=weekdays, default=[])
 
 filtered_df = df.copy()
 if title_q:
     filtered_df = filtered_df[filtered_df["title"].str.contains(title_q, case=False, na=False)]
 if loc_q:
-    filtered_df = filtered_df[filtered_df["location"].str.contains(loc_q, case=False, na=False)]
+    filtered_df = filtered_df[filtered_df["location"].isin(loc_q)]
 if card_q:
     filtered_df = filtered_df[filtered_df["card_type"].isin(card_q)]
 if days_q:
-    filtered_df = filtered_df[filtered_df[days_column].isin(days_q)]
+    day_cols = []
+    for d in days_q:
+        if d == "Lunes": day_cols.append("d_lunes")
+        elif d == "Martes": day_cols.append("d_martes")
+        elif d == "Miércoles": day_cols.append("d_miercoles")
+        elif d == "Jueves": day_cols.append("d_jueves")
+        elif d == "Viernes": day_cols.append("d_viernes")
+        elif d == "Sábado": day_cols.append("d_sabado")
+        elif d == "Domingo": day_cols.append("d_domingo")
+    
+    # Filter by OR (if they select multiple days, show offers valid in any of those days)
+    if day_cols:
+        mask = filtered_df[day_cols[0]] == True
+        for col in day_cols[1:]:
+            mask = mask | (filtered_df[col] == True)
+        filtered_df = filtered_df[mask]
 
-if bank == "All Banks":
+if bank == "Todos":
     # Show bank_id explicitly when viewing all banks
-    display_cols = ["bank_id", "title", "discount_pct", "valid_days", "location", "card_type", "discount_cap", "expiration_date"] if days_column else ["bank_id", "title", "discount_pct", "location", "card_type", "discount_cap", "expiration_date"]
+    display_cols = ["bank_id", "title", "discount_pct", "valid_days", "location", "card_type", "discount_cap", "expiration_date", "online"]
 else:
-    display_cols = ["title", "discount_pct", "valid_days", "location", "card_type", "discount_cap", "expiration_date"] if days_column else ["title", "discount_pct", "location", "card_type", "discount_cap", "expiration_date"]
+    display_cols = ["title", "discount_pct", "valid_days", "location", "card_type", "discount_cap", "expiration_date", "online"]
 
 # Ensure columns actually exist before trying to display them
 display_cols = [c for c in display_cols if c in filtered_df.columns]
@@ -246,9 +287,26 @@ with b_col1:
 with b_col2:
     st.subheader("🔄 Daily Changes Breakdown")
     if diff_summary:
+        status = diff_summary.get("status", "N/A")
+        st.markdown(f"**Status:** `{status}`")
+        
         if "counts" in diff_summary:
-            st.json(diff_summary["counts"])
-        if diff_summary.get("status") == "fallback":
-            st.caption("ℹ️ First run or no previous snapshot to compare against (fallback mode).")
+            counts = diff_summary["counts"]
+            m_col1, m_col2, m_col3 = st.columns(3)
+            m_col1.metric("Added", counts.get("added", 0))
+            m_col2.metric("Removed", counts.get("removed", 0))
+            m_col3.metric("Changed", counts.get("changed", 0))
+            
+            st.markdown("---")
+            t_col1, t_col2, t_col3 = st.columns(3)
+            t_col1.metric("Current Offers", counts.get("current_total", 0))
+            t_col2.metric("Previous Offers", counts.get("previous_total", 0))
+            id_churn = counts.get("id_churn", 0)
+            if id_churn > 0:
+                t_col3.metric("🔄 ID Churn", id_churn)
+            
+        if status == "fallback":
+            st.caption("ℹ️ No previous snapshot to compare against (fallback mode).")
     else:
-        st.warning("No daily diff summary found.")
+        st.info("⚠️ Diff no disponible")
+

@@ -69,6 +69,8 @@ INSERT INTO dim_locations VALUES
 ('cist', 'La Cisterna', 'Metropolitana'),
 ('sber', 'San Bernardo', 'Metropolitana'),
 ('buin', 'Buin', 'Metropolitana'),
+('pirq', 'Pirque', 'Metropolitana'),
+('pual', 'Puente Alto', 'Metropolitana'),
 -- Valparaíso
 ('valp', 'Valparaíso', 'Valparaíso'),
 ('vina', 'Viña del Mar', 'Valparaíso'),
@@ -79,6 +81,7 @@ INSERT INTO dim_locations VALUES
 ('zapa', 'Zapallar', 'Valparaíso'),
 ('quil', 'Quillota', 'Valparaíso'),
 ('qlpe', 'Quilpué', 'Valparaíso'),
+('vale', 'Villa Alemana', 'Valparaíso'),
 ('curm', 'Curauma', 'Valparaíso'),
 ('sfli', 'San Felipe', 'Valparaíso'),
 ('land', 'Los Andes', 'Valparaíso'),
@@ -99,11 +102,14 @@ INSERT INTO dim_locations VALUES
 ('temu', 'Temuco', 'Araucanía'),
 ('puco', 'Pucón', 'Araucanía'),
 ('vill', 'Villarrica', 'Araucanía'),
+('coyh', 'Coyhaique', 'Aysén'),
+('frut', 'Frutillar', 'Los Lagos'),
 ('pmon', 'Puerto Montt', 'Los Lagos'),
 ('pvar', 'Puerto Varas', 'Los Lagos'),
 ('cast', 'Castro', 'Los Lagos'),
 ('ancu', 'Ancud', 'Los Lagos'),
 ('osor', 'Osorno', 'Los Lagos'),
+('llan', 'Llanquihue', 'Los Lagos'),
 ('vald', 'Valdivia', 'Los Ríos'),
 ('talm', 'Talca', 'Maule'),
 ('curi', 'Curicó', 'Maule'),
@@ -180,7 +186,15 @@ INSERT INTO dim_banks VALUES
 ('cencosud', 'Cencosud'),
 ('bice', 'Banco BICE'),
 ('itau', 'Banco Itaú'),
-('internacional', 'Banco Internacional')
+('internacional', 'Banco Internacional'),
+('bancosecurity', 'Banco Security'),
+('copec_pay', 'Copec Pay'),
+('liderbci', 'Líder BCI'),
+('coopeuch', 'Coopeuch'),
+('wom', 'WOM'),
+('mach', 'Mach'),
+('entel', 'Entel'),
+('rutpay', 'RutPay')
 ON CONFLICT (bank_id) DO NOTHING;
 
 -- 2.4 Tipos de Tarjeta
@@ -202,7 +216,7 @@ INSERT INTO dim_card_types VALUES
 ('bci_combined', 'bci', 'Infinite/Black/Sign.', 2),
 ('bci_premium', 'bci', 'Black/Sign./Infinite', 3),
 -- Santander
-('santander_general', 'santander', 'General', 1),
+('santander_credito', 'santander', 'Crédito', 1),
 ('santander_credito_debito', 'santander', 'Crédito/Débito', 1),
 ('santander_amex', 'santander', 'American Express', 2),
 ('santander_limited', 'santander', 'WorldMember Limited', 3),
@@ -236,7 +250,25 @@ INSERT INTO dim_card_types VALUES
 ('itau_black', 'itau', 'Black', 3),
 ('itau_combined', 'itau', 'Legend/Black', 2),
 -- Internacional
-('internacional_credito', 'internacional', 'Crédito', 1)
+('internacional_credito', 'internacional', 'Crédito', 1),
+-- Banco Security
+('bancosecurity_credito', 'bancosecurity', 'Crédito', 1),
+('bancosecurity_banca_joven', 'bancosecurity', 'Banca Joven', 1),
+-- Copec Pay
+('copec_pay_general', 'copec_pay', 'Copec Pay', 1),
+-- Líder BCI
+('liderbci_general', 'liderbci', 'Líder BCI', 1),
+-- Coopeuch
+('coopeuch_general', 'coopeuch', 'Coopeuch', 1),
+-- WOM
+('wom_general', 'wom', 'WOM', 1),
+-- Mach
+('mach_credito', 'mach', 'Crédito', 1),
+('mach_debito', 'mach', 'Débito', 1),
+-- Entel
+('entel_general', 'entel', 'Entel', 1),
+-- RutPay
+('rutpay_general', 'rutpay', 'RutPay', 1)
 ON CONFLICT (card_type_id) DO UPDATE SET card_name = EXCLUDED.card_name;
 
 -- =============================================================================
@@ -259,6 +291,14 @@ CREATE TABLE IF NOT EXISTS fact_offers (
     discount_cap INTEGER,
     discount_cap_is_unlimited BOOLEAN,
     expiration_date DATE,
+    d_lunes BOOLEAN DEFAULT FALSE,
+    d_martes BOOLEAN DEFAULT FALSE,
+    d_miercoles BOOLEAN DEFAULT FALSE,
+    d_jueves BOOLEAN DEFAULT FALSE,
+    d_viernes BOOLEAN DEFAULT FALSE,
+    d_sabado BOOLEAN DEFAULT FALSE,
+    d_domingo BOOLEAN DEFAULT FALSE,
+    online BOOLEAN DEFAULT FALSE,
     scraped_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -266,6 +306,14 @@ CREATE TABLE IF NOT EXISTS fact_offers (
 ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS discount_cap INTEGER;
 ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS discount_cap_is_unlimited BOOLEAN;
 ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS expiration_date DATE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_lunes BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_martes BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_miercoles BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_jueves BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_viernes BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_sabado BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS d_domingo BOOLEAN DEFAULT FALSE;
+ALTER TABLE fact_offers ADD COLUMN IF NOT EXISTS online BOOLEAN DEFAULT FALSE;
 
 -- =============================================================================
 -- 4. SNAPSHOT TABLE (persistent, for day-over-day diff)
@@ -282,8 +330,19 @@ CREATE TABLE IF NOT EXISTS offers_snapshot (
     valid_days VARCHAR,
     discount_pct INTEGER,
     discount_cap INTEGER,
+    d_lunes BOOLEAN,
+    d_martes BOOLEAN,
+    d_miercoles BOOLEAN,
+    d_jueves BOOLEAN,
+    d_viernes BOOLEAN,
+    d_sabado BOOLEAN,
+    d_domingo BOOLEAN,
+    online BOOLEAN DEFAULT FALSE,
     PRIMARY KEY (snapshot_date, offer_id)
 );
+
+ALTER TABLE offers_snapshot ADD COLUMN IF NOT EXISTS online BOOLEAN DEFAULT FALSE;
+
 
 -- =============================================================================
 -- 5. DIFF TABLE (day-over-day changes)
@@ -301,9 +360,29 @@ CREATE TABLE IF NOT EXISTS diff_offers (
     valid_days VARCHAR,
     discount_pct INTEGER,
     discount_cap INTEGER,
+    d_lunes BOOLEAN,
+    d_martes BOOLEAN,
+    d_miercoles BOOLEAN,
+    d_jueves BOOLEAN,
+    d_viernes BOOLEAN,
+    d_sabado BOOLEAN,
+    d_domingo BOOLEAN,
     prev_discount_pct INTEGER,
     prev_valid_days VARCHAR,
     prev_discount_cap INTEGER,
+    prev_d_lunes BOOLEAN,
+    prev_d_martes BOOLEAN,
+    prev_d_miercoles BOOLEAN,
+    prev_d_jueves BOOLEAN,
+    prev_d_viernes BOOLEAN,
+    prev_d_sabado BOOLEAN,
+    prev_d_domingo BOOLEAN,
+    prev_card_type_id VARCHAR,
     detected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (diff_date, run_id, offer_id, diff_type)
 );
+
+-- Business-key columns for churn-resistant diff (M8)
+ALTER TABLE diff_offers ADD COLUMN IF NOT EXISTS business_key VARCHAR;
+ALTER TABLE diff_offers ADD COLUMN IF NOT EXISTS churn_type VARCHAR DEFAULT 'none';
+ALTER TABLE diff_offers ADD COLUMN IF NOT EXISTS prev_card_type_id VARCHAR;

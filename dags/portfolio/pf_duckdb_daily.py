@@ -3,19 +3,27 @@ pf_duckdb_daily - Build local DuckDB from JSON + SQL transformers.
 """
 import json
 import os
+import sys
+from pathlib import Path
 from datetime import datetime, timedelta
+
+_portfolio_root = str(Path(__file__).resolve().parents[1])
+if _portfolio_root not in sys.path:
+    sys.path.insert(0, _portfolio_root)
+
 from airflow import DAG
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
 
 LIVE_BANKS = [
     "santander", "bancoestado", "bice", "scotiabank", "bci",
-    "bancochile", "cencosud", "falabella", "internacional", "ripley", "itau"
+    "bancochile", "cencosud", "falabella", "internacional", "ripley", "itau",
+    "bancosecurity", "entel", "liderbci", "mach", "coopeuch", "wom", "copec_pay"
 ]
 
-DEFAULT_JSON_DIR = "/opt/airflow/dags/json"
-DEFAULT_SQL_DIR = "/opt/airflow/dags/sql"
-DEFAULT_DUCKDB_PATH = "/opt/airflow/dags/datitos_nam.duckdb"
+DEFAULT_JSON_DIR = "/tmp/json" if os.path.exists("/.dockerenv") else str(Path(_portfolio_root) / "json")
+DEFAULT_SQL_DIR = str(Path(_portfolio_root) / "sql")
+DEFAULT_DUCKDB_PATH = "/tmp/datitos_nam.duckdb" if os.path.exists("/.dockerenv") else str(Path(_portfolio_root) / "datitos_nam.duckdb")
 
 def _sync_raw_json(**context):
     from portfolio.libs.minio_client import get_raw_exact
@@ -34,9 +42,14 @@ def _sync_raw_json(**context):
         try:
             data, _ = get_raw_exact(bank=bank, dt=pf_dt, run_id=pf_run_id)
         except FileNotFoundError:
-            data = []
-            skipped.append(bank)
-            print(f"⚠️ {bank}: raw.json not found in MinIO (scraper may have failed), writing empty JSON")
+            try:
+                from portfolio.libs.minio_client import get_latest_raw
+                data, _ = get_latest_raw(bank=bank, dt=pf_dt)
+                print(f"ℹ️ {bank}: Cargado vía get_latest_raw para dt={pf_dt} ({len(data)} records)")
+            except Exception:
+                data = []
+                skipped.append(bank)
+                print(f"⚠️ {bank}: raw.json not found in MinIO (scraper may have failed), writing empty JSON")
         path = os.path.join(json_dir, f"{bank}.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -70,6 +83,16 @@ def _build_duckdb(**context):
         db_path=db_path, sql_dir=sql_dir, json_base_path=json_dir,
         snapshot_date=pf_dt, run_id=pf_run_id,
     )
+    # Sincronizar automáticamente hacia el volumen montado del host si estamos en Docker
+    mounted_path = "/opt/airflow/dags/datitos_nam_portfolio/datitos_nam.duckdb"
+    if db_path != mounted_path and os.path.exists(mounted_path):
+        import shutil
+        try:
+            shutil.copyfile(db_path, mounted_path)
+            print(f"Synced DuckDB to mounted path: {mounted_path}")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not copy DuckDB to mounted path: {e}")
+
     return {"db_path": db_path}
 
 

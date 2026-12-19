@@ -1,6 +1,6 @@
-﻿DELETE FROM fact_offers WHERE bank_id = 'santander';
+DELETE FROM fact_offers WHERE bank_id = 'santander';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
 
 WITH raw_data AS (
     SELECT 
@@ -39,7 +39,7 @@ base_data AS (
             WHEN description ILIKE '%WorldMember%' OR description ILIKE '%Limited%' THEN 'santander_limited'
             WHEN description ILIKE '%American Express%' OR description ILIKE '%Amex%' THEN 'santander_amex'
             WHEN description ILIKE '%D_bito%' OR description ILIKE '%Debito%' THEN 'santander_credito_debito'
-            ELSE 'santander_general'
+            ELSE 'santander_credito'
         END as calculated_card_type
     FROM raw_data
     WHERE COALESCE(
@@ -136,7 +136,14 @@ SELECT
     image_url,
     location as address,
     parsed_expiration_date as expiration_date,
-    now as scraped_at
+    now as scraped_at,
+    recurrence = 'Lunes' as d_lunes,
+    recurrence = 'Martes' as d_martes,
+    recurrence IN ('Miércoles', 'Miercoles') as d_miercoles,
+    recurrence = 'Jueves' as d_jueves,
+    recurrence = 'Viernes' as d_viernes,
+    recurrence IN ('Sábado', 'Sabado') as d_sabado,
+    recurrence = 'Domingo' as d_domingo
 FROM processed_data
 ON CONFLICT (offer_id) DO NOTHING;
 

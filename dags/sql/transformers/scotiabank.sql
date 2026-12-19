@@ -1,4 +1,4 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- 5. POBLAR fact_offers - SCOTIABANK
 -- =============================================================================
 
@@ -15,7 +15,9 @@ INSERT INTO dim_locations (location_id, commune, region) VALUES
     ('pefl', 'Peñaflor', 'Metropolitana'),
     ('algr', 'Algarrobo', 'Valparaíso'),
     ('scru', 'Santa Cruz', 'O''Higgins'),
-    ('cach', 'Cachagua', 'Valparaíso')
+    ('cach', 'Cachagua', 'Valparaíso'),
+    ('lina', 'Linares', 'Maule'),
+    ('cale', 'La Calera', 'Valparaíso')
 ON CONFLICT DO NOTHING;
 
 -- Add Scotiabank Premium card type
@@ -25,15 +27,10 @@ ON CONFLICT DO NOTHING;
 
 DELETE FROM fact_offers WHERE bank_id = 'scotiabank';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, scraped_at, expiration_date)
-WITH raw_scotia AS (
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, expiration_date, conditions, valid_month, source_url, image_url, address, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo, scraped_at)
+WITH raw_scotia_split AS (
     SELECT *,
-        unnest(string_split(location, ' | ')) as unnested_location, 
-        -- Extract commune from the unnested location
-        regexp_replace(
-            trim(regexp_extract(split_part(unnest(string_split(location, ' | ')), chr(10), 1), ',\s*([^,]+)$', 1)),
-            '\.\s*$', '', 'g'
-        ) as scotia_commune
+        trim(unnest(regexp_split_to_array(location, '\s*\|\s*'))) as unnested_location
     FROM read_json_auto('{{JSON_BASE_PATH}}/scotiabank.json', columns={
         'title': 'VARCHAR',
         'discount_text': 'VARCHAR',
@@ -47,6 +44,28 @@ WITH raw_scotia AS (
         'image_url': 'VARCHAR',
         'expiration_date': 'VARCHAR'
     })
+    WHERE lower(title) NOT IN ('alimentos y bebidas', 'deportes y wellness', 'e-commerce', 'entretención', 'entretencion', 'hogar', 'otros', 'salud y belleza', 'tecnología', 'tecnologia', 'vestuario y calzado', 'viajes')
+      AND title NOT ILIKE '%Visa Days%'
+      AND title NOT ILIKE '%Especial Scotia%'
+),
+raw_scotia AS (
+    SELECT *,
+        -- Normalize branch/schedule suffixes (must match 00_restaurants.sql)
+        CASE
+            WHEN regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', '') ILIKE 'krossbar%' THEN 'KrossBar'
+            WHEN regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', '') ILIKE 'kunstmann %' THEN 'Kunstmann'
+            WHEN regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', '') ILIKE 'kechua %' THEN 'Kechua'
+            WHEN regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', '') ILIKE 'club terraza %' THEN 'Club Terraza'
+            WHEN regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', '') ILIKE 'texas ribs %' THEN 'Texas Ribs'
+            ELSE trim(regexp_replace(regexp_replace(title, '\s+de\s+\d{1,2}:\d{2}\s*a\s*\d{1,2}:\d{2}(\s*hrs\.?)?\s*$', '', 'i'), '\s+[-–]\s+.*$', ''))
+        END as clean_title,
+        -- Extract commune from the unnested location
+        regexp_replace(
+            trim(regexp_extract(split_part(unnested_location, chr(10), 1), ',\s*([^,]+)$', 1)),
+            '\.\s*$', '', 'g'
+        ) as scotia_commune
+    FROM raw_scotia_split
+    WHERE unnested_location != ''
 ),
 exploded_scotia AS (
     SELECT 
@@ -81,7 +100,7 @@ exploded_scotia AS (
 processed_scotia AS (
     SELECT 
         *,
-        md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as calculated_restaurant_id,
+        md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(clean_title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as calculated_restaurant_id,
         -- discount_cap: from JSON field with regex fallback
         CASE
             WHEN strip_accents(description) ILIKE '%sin tope%' 
@@ -98,7 +117,8 @@ processed_scotia AS (
         END as calculated_cap,
         COALESCE(
             CASE 
-                WHEN regexp_matches(upper(strip_accents(title)), '(MCDONALD|KFC|JUAN MAESTRO|CHINA WOK|WENDY|DOMINO|DUNKIN|SUSHI BLUES|VOLKA|YOGEN FRUZ|MELT|BURGER KING|DOGGIS|PAPA JOHN|PIZZA HUT|SUBWAY|TARRAGONA|LITTLE CAESAR|LE VICE)') THEN 'all'
+                WHEN regexp_matches(upper(strip_accents(clean_title)), '(MCDONALD|KFC|JUAN MAESTRO|CHINA WOK|WENDY|DOMINO|DUNKIN|SUSHI BLUES|VOLKA|YOGEN FRUZ|MELT|BURGER KING|DOGGIS|PAPA JOHN|PIZZA HUT|SUBWAY|TARRAGONA|LITTLE CAESAR|LE VICE)') THEN 'all'
+                WHEN lower(trim(scotia_commune)) IN ('calera', 'la calera') THEN 'cale'
                 WHEN (SELECT dl.location_id FROM dim_locations dl WHERE strip_accents(lower(trim(scotia_commune))) = strip_accents(lower(dl.commune)) LIMIT 1) IS NOT NULL
                 THEN (SELECT dl.location_id FROM dim_locations dl WHERE strip_accents(lower(trim(scotia_commune))) = strip_accents(lower(dl.commune)) LIMIT 1)
                 WHEN lower(trim(scotia_commune)) = 'santiago centro' THEN 'stgo'
@@ -163,17 +183,30 @@ SELECT
         WHEN strip_accents(description) ILIKE '%sin tope%' OR strip_accents(description) ILIKE '%sin topes%' OR strip_accents(description) ILIKE '%sin tope maximo%' THEN TRUE
         ELSE NULL
     END as discount_cap_is_unlimited,
+    calculated_expiration_date as expiration_date,
     description as conditions,
     strftime(current_timestamp, '%B') as valid_month,
-    url as source_url,
+    CASE 
+        WHEN url ILIKE '%instagram.com%' OR url ILIKE '%facebook.com%' OR url IS NULL OR url = '' OR url NOT ILIKE '%scotiarewards.cl%' 
+        THEN 'https://www.scotiarewards.cl/scclubfront/categoria/platosycomida/rutagourmet'
+        ELSE url 
+    END as source_url,
     image_url,
     unnested_location as address,
-    scraped_at,
-    calculated_expiration_date as expiration_date
+    unnested_day = 'Lunes' as d_lunes,
+    unnested_day = 'Martes' as d_martes,
+    unnested_day IN ('Miércoles', 'Miercoles') as d_miercoles,
+    unnested_day = 'Jueves' as d_jueves,
+    unnested_day = 'Viernes' as d_viernes,
+    unnested_day IN ('Sábado', 'Sabado') as d_sabado,
+    unnested_day = 'Domingo' as d_domingo,
+    scraped_at
 FROM processed_scotia
 WHERE COALESCE(calculated_discount_pct, 0) > 0
   AND title NOT ILIKE '%ecook%'
-  AND length(trim(title)) > 2
+  AND title NOT ILIKE '%Visa Days%'
+  AND title NOT ILIKE '%Especial Scotia%'
+  AND length(trim(title)) >= 2
 ON CONFLICT (offer_id) DO NOTHING;
 
 

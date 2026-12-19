@@ -1,11 +1,11 @@
-﻿DELETE FROM fact_offers WHERE bank_id = 'cencosud';
+DELETE FROM fact_offers WHERE bank_id = 'cencosud';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, valid_month, source_url, image_url, address, expiration_date, scraped_at, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
 WITH raw_data AS (
     SELECT 
         json_extract_string(row_to_json(t), '$.title') as title,
         json_extract_string(row_to_json(t), '$.discount_text') as discount_text,
-        unnest(string_split(json_extract_string(row_to_json(t), '$.location'), ' - ')) as location_split,
+        unnest(string_split(regexp_replace(json_extract_string(row_to_json(t), '$.location'), '[,|]', ' - ', 'g'), ' - ')) as location_split,
         json_extract_string(row_to_json(t), '$.recurrence') as recurrence,
         json_extract_string(row_to_json(t), '$.conditions') as conditions,
         json_extract_string(row_to_json(t), '$.description') as description,
@@ -19,6 +19,19 @@ WITH raw_data AS (
       AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%PedidosYa%'
       AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%Sacacorchos%'
       AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%La Pesca de los Mekis%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%Ruta del Sabor%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%Sky Costanera%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%Escapadas%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%carrera%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%corrida%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%Cineplanet%'
+      AND json_extract_string(row_to_json(t), '$.title') NOT ILIKE '%eventos favoritos%'
+      AND json_extract_string(row_to_json(t), '$.url') NOT ILIKE '%sky-costanera%'
+      AND json_extract_string(row_to_json(t), '$.url') NOT ILIKE '%escapadas-en-chile%'
+      AND json_extract_string(row_to_json(t), '$.url') NOT ILIKE '%corrida%'
+      AND json_extract_string(row_to_json(t), '$.url') NOT ILIKE '%ticketera%'
+      AND json_extract_string(row_to_json(t), '$.url') NOT ILIKE '%cineplanet%'
+      AND lower(trim(json_extract_string(row_to_json(t), '$.title'))) NOT IN ('restaurantes', 'restaurante')
 ),
 exploded_data AS (
     SELECT 
@@ -44,7 +57,7 @@ exploded_data AS (
                         ELSE x
                     END
                 )
-                ELSE ['Consultar condiciones']
+                ELSE ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
             END
         ) as unnested_day
     FROM raw_data r
@@ -99,7 +112,7 @@ SELECT
         END,
         'stgo'
     ) as location_id,
-    CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END as valid_days,
+    unnested_day as valid_days,
     CAST(NULLIF(regexp_extract(discount_text, '(\d+)', 1), '') AS INTEGER) as discount_pct,
     calculated_cap as discount_cap,
     CASE
@@ -112,15 +125,27 @@ SELECT
     END as discount_cap_is_unlimited,
     conditions,
     strftime(current_timestamp, '%B') as valid_month,
-    url as source_url,
+    CASE 
+        WHEN url ILIKE '%instagram.com%' OR url ILIKE '%facebook.com%' OR url IS NULL OR url = '' OR url NOT ILIKE '%tarjetacencosud.cl%' 
+        THEN 'https://www.tarjetacencosud.cl/publico/beneficios/landing/la-ruta-del-sabor'
+        ELSE url 
+    END as source_url,
     image_url,
     location_split as address,
     CASE 
         WHEN m_num IS NOT NULL THEN last_day(CAST(COALESCE(NULLIF(y_val, ''), '2026') || '-' || m_num || '-01' AS DATE))
         ELSE NULL
     END as expiration_date,
-    scraped_at
+    scraped_at,
+    unnested_day = 'Lunes' as d_lunes,
+    unnested_day = 'Martes' as d_martes,
+    unnested_day IN ('Miércoles', 'Miercoles', 'Mircoles') as d_miercoles,
+    unnested_day = 'Jueves' as d_jueves,
+    unnested_day = 'Viernes' as d_viernes,
+    unnested_day IN ('Sábado', 'Sabado', 'Sbado') as d_sabado,
+    unnested_day = 'Domingo' as d_domingo
 FROM processed_data
+QUALIFY row_number() OVER (PARTITION BY offer_id ORDER BY scraped_at DESC) = 1
 ON CONFLICT (offer_id) DO NOTHING;
 
 

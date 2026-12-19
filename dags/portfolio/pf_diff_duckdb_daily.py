@@ -7,14 +7,20 @@ Runs after pf_duckdb_daily.
 """
 import json
 import os
+import sys
+from pathlib import Path
 from datetime import datetime, timedelta
+
+_portfolio_root = str(Path(__file__).resolve().parents[1])
+if _portfolio_root not in sys.path:
+    sys.path.insert(0, _portfolio_root)
 
 from airflow import DAG
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
 
 
-DEFAULT_DUCKDB_PATH = "/opt/airflow/dags/datitos_nam.duckdb"
+DEFAULT_DUCKDB_PATH = "/tmp/datitos_nam.duckdb" if os.path.exists("/.dockerenv") else str(Path(_portfolio_root) / "datitos_nam.duckdb")
 
 
 def _compute_diff(**context):

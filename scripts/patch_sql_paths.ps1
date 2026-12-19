@@ -1,8 +1,8 @@
 ﻿param(
-  [string]$OldDagsBaseFwd = "C:/Users/Nico/Documents/py/datitos_nam/dags",
-  [string]$NewDagsBaseFwd = "C:/Users/Nico/Documents/py/datitos_nam_portfolio/dags",
-  [string]$OldDagsBaseBwd = "C:\Users\Nico\Documents\py\datitos_nam\dags",
-  [string]$NewDagsBaseBwd = "C:\Users\Nico\Documents\py\datitos_nam_portfolio\dags"
+  [string]$OldDagsBaseFwd = "<OLD_REPO_PATH>/dags",
+  [string]$NewDagsBaseFwd = ((Resolve-Path (Join-Path $PSScriptRoot "..\dags")).Path -replace '\\', '/'),
+  [string]$OldDagsBaseBwd = "<OLD_REPO_PATH>\dags",
+  [string]$NewDagsBaseBwd = (Resolve-Path (Join-Path $PSScriptRoot "..\dags")).Path
 )
 
 $transformerDir = Join-Path $PSScriptRoot "..\dags\sql\transformers"

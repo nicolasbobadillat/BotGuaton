@@ -1,10 +1,13 @@
-﻿DELETE FROM fact_offers WHERE bank_id = 'internacional';
+DELETE FROM fact_offers WHERE bank_id = 'internacional';
 
-INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, expiration_date, valid_month, source_url, image_url, address, scraped_at)
+INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, discount_cap, discount_cap_is_unlimited, conditions, expiration_date, valid_month, source_url, image_url, address, scraped_at, d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo)
 WITH raw_int AS (
     SELECT 
         title,
-        regexp_replace(regexp_replace(title, '(?i)^\s*s[aá]bados?\s+', ''), '(?i)\s+(lunes|nov\.|enero|diciembre|dic|noviembre|s[aá]bados?|martes|mi[eé]rcoles|s[aá]bado|jueves|viernes|domingo).*$', '') as clean_title,
+        CASE 
+            WHEN title ILIKE '%Enebro%' THEN 'Enebro'
+            ELSE regexp_replace(regexp_replace(title, '(?i)^\s*s[aá]bados?\s+', ''), '(?i)\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingo|enero|febrero|marzo|abril|mayo|junio|julio|agosto|sept|septiembre|octubre|noviembre|nov\.|diciembre|dic).*$', '')
+        END as clean_title,
         discount_text,
         discount_cap,
         conditions,
@@ -23,25 +26,32 @@ WITH raw_int AS (
       AND title NOT ILIKE '%PedidosYa%'
       AND title NOT ILIKE '%Sacacorchos%'
       AND title NOT ILIKE '%La Pesca de los Mekis%'
+      AND title NOT ILIKE '%Pesca de los Mekis%'
+      AND title NOT ILIKE '%Sabados Domani%'
+      AND title NOT ILIKE '%Penguin%'
+      AND title NOT ILIKE '%Perry Ellis%'
+      AND title NOT ILIKE '%Trial%'
 ),
 exploded_int AS (
     SELECT 
         *,
         unnest(
             CASE 
-                WHEN conditions ILIKE '%lunes a s_bado%' OR conditions ILIKE '%lunes a sabado%' THEN ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-                WHEN conditions ILIKE '%lunes, martes y mi_rcoles%' THEN ['Lunes', 'Martes', 'Miércoles']
-                WHEN len(regexp_extract_all(lower(conditions), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)')) > 0 
-                THEN apply(regexp_extract_all(lower(conditions), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)'), x -> CASE WHEN x = 'lunes' THEN 'Lunes' WHEN x = 'martes' THEN 'Martes' WHEN x IN ('miercoles', 'miércoles') THEN 'Miércoles' WHEN x = 'jueves' THEN 'Jueves' WHEN x = 'viernes' THEN 'Viernes' WHEN x IN ('sabado', 'sábado') THEN 'Sábado' WHEN x = 'domingo' THEN 'Domingo' ELSE x END)
-                -- Fallback to recurrence
-                WHEN recurrence IS NOT NULL AND trim(recurrence) != '' THEN
+                -- Priority 1: Trusted recurrence field from scraper
+                WHEN recurrence IS NOT NULL AND trim(recurrence) != '' AND lower(recurrence) NOT IN ('n/a', '') THEN
                     CASE
                         WHEN lower(recurrence) ILIKE '%todos los d_as%' THEN ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
                         WHEN lower(recurrence) ILIKE '%lunes a s_bado%' THEN ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-                        WHEN len(regexp_extract_all(lower(recurrence), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)')) > 0 
-                        THEN apply(regexp_extract_all(lower(recurrence), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)'), x -> CASE WHEN x = 'lunes' THEN 'Lunes' WHEN x = 'martes' THEN 'Martes' WHEN x IN ('miercoles', 'miércoles') THEN 'Miércoles' WHEN x = 'jueves' THEN 'Jueves' WHEN x = 'viernes' THEN 'Viernes' WHEN x IN ('sabado', 'sábado') THEN 'Sábado' WHEN x = 'domingo' THEN 'Domingo' ELSE x END)
+                        WHEN lower(recurrence) ILIKE '%lunes a viernes%' THEN ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes']
+                        WHEN len(regexp_extract_all(lower(recurrence), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)')) > 0 
+                        THEN apply(regexp_extract_all(lower(recurrence), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)'), x -> CASE WHEN x = 'lunes' THEN 'Lunes' WHEN x = 'martes' THEN 'Martes' WHEN x IN ('miercoles', 'miércoles') THEN 'Miércoles' WHEN x = 'jueves' THEN 'Jueves' WHEN x = 'viernes' THEN 'Viernes' WHEN x IN ('sabado', 'sábado', 'sabados', 'sábados') THEN 'Sábado' WHEN x IN ('domingo', 'domingos') THEN 'Domingo' ELSE x END)
                         ELSE ['Consultar']
                     END
+                -- Priority 2: Fallback to conditions parsing
+                WHEN conditions ILIKE '%lunes a s_bado%' OR conditions ILIKE '%lunes a sabado%' THEN ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+                WHEN conditions ILIKE '%lunes, martes y mi_rcoles%' THEN ['Lunes', 'Martes', 'Miércoles']
+                WHEN len(regexp_extract_all(lower(conditions), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)')) > 0 
+                THEN apply(regexp_extract_all(lower(conditions), '(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)'), x -> CASE WHEN x = 'lunes' THEN 'Lunes' WHEN x = 'martes' THEN 'Martes' WHEN x IN ('miercoles', 'miércoles') THEN 'Miércoles' WHEN x = 'jueves' THEN 'Jueves' WHEN x = 'viernes' THEN 'Viernes' WHEN x IN ('sabado', 'sábado', 'sabados', 'sábados') THEN 'Sábado' WHEN x IN ('domingo', 'domingos') THEN 'Domingo' ELSE x END)
                 ELSE ['Consultar']
             END
         ) as unnested_day
@@ -109,7 +119,14 @@ SELECT
     NULL as source_url,
     NULL as image_url,
     extracted_location as address,
-    scraped_at
+    scraped_at,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) = 'Lunes' as d_lunes,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) = 'Martes' as d_martes,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) IN ('Miércoles', 'Miercoles') as d_miercoles,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) = 'Jueves' as d_jueves,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) = 'Viernes' as d_viernes,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) IN ('Sábado', 'Sabado') as d_sabado,
+    (CASE WHEN unnested_day IN ('Consultar', 'Consultar condiciones') THEN NULL ELSE unnested_day END) = 'Domingo' as d_domingo
 FROM processed_int
 WHERE calculated_discount_pct > 0
 ON CONFLICT (offer_id) DO NOTHING;
