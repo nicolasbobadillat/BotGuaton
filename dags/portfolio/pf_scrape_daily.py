@@ -112,14 +112,24 @@ def _audit_log(**context):
     print("=== AUDIT LOG ===")
     print(f"Run ID: {context['run_id']}")
     ti = context['ti']
+    succeeded = 0
+    failed = []
     for bank in LIVE_BANKS:
         stats = ti.xcom_pull(task_ids=f"scrape_{bank}")
         if stats:
+            succeeded += 1
             print(f"[{bank}] Status: SUCCESS")
             print(f"  Record Count: {stats.get('record_count', 'N/A')}")
             print(f"  Raw Key: {stats.get('raw_key', 'N/A')}")
         else:
+            failed.append(bank)
             print(f"[{bank}] Status: FAILED OR PENDING")
+
+    print(f"=== SUMMARY: {succeeded}/{len(LIVE_BANKS)} banks succeeded ===")
+    if succeeded == 0:
+        raise RuntimeError(
+            f"All {len(LIVE_BANKS)} bank scrapers failed (0 succeeded): {failed}"
+        )
 
 # ---------------------------------------------------------------------------
 # DAG

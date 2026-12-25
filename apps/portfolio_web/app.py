@@ -35,13 +35,13 @@ st.title("🍔 Datitos NAM Portfolio (MVP)")
 # Config & MinIO Connection
 # ---------------------------------------------------------------------------
 IS_DOCKER = os.path.exists("/.dockerenv")
-DEFAULT_MINIO = "pf-minio:9000" if IS_DOCKER else "localhost:9100"
+DEFAULT_MINIO = "minio:9000" if IS_DOCKER else "localhost:9100"
 
 MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", DEFAULT_MINIO)
 MINIO_ACCESS_KEY = os.environ.get("MINIO_ROOT_USER", "minioadmin")
 MINIO_SECRET_KEY = os.environ.get("MINIO_ROOT_PASSWORD", "minioadmin")
-PUBLIC_BUCKET = os.environ.get("PF_BUCKET_PUBLIC", "nam-pf-public")
-DIFF_BUCKET = os.environ.get("PF_BUCKET_DIFF", "nam-pf-diff")
+PUBLIC_BUCKET = os.environ.get("PF_BUCKET_PUBLIC", "pf-public")
+DIFF_BUCKET = os.environ.get("PF_BUCKET_DIFF", "pf-diff")
 
 @st.cache_resource
 def get_minio_client():

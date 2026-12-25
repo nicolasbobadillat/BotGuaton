@@ -80,7 +80,7 @@ processed_be AS (
 )
 SELECT 
     md5(concat('bancoestado', title, discount_text, extracted_location, unnested_day)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'bancoestado' as bank_id,
     'bancoestado_general' as card_type_id,
     COALESCE(

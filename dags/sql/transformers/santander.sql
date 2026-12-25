@@ -122,7 +122,7 @@ processed_data AS (
 )
 SELECT 
     md5(concat('santander', title, coalesce(discount_text, ''), coalesce(cast(calculated_card_type as varchar), ''), location_id, recurrence)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(CASE WHEN title = '1213' THEN 'Doce Trece' ELSE title END, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(CASE WHEN title = '1213' THEN 'Doce Trece' ELSE title END) as restaurant_id,
     'santander' as bank_id,
     calculated_card_type as card_type_id,
     location_id,

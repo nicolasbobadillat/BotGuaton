@@ -6,14 +6,20 @@ Write-Host "==========================================" -ForegroundColor Cyan
 
 $allPass = $true
 
-# Load .env for credentials if exists
+# Load .env for credentials & bucket defaults if exists
 $MINIO_USER = "minioadmin"
 $MINIO_PASS = "minioadmin"
+$PUBLIC_BUCKET = "pf-public"
+$DIFF_BUCKET = "pf-diff"
+$DOCKER_NETWORK = "proyecto_auditoria_data_network"
+$MINIO_HOST = "http://minio:9000"
 if (Test-Path ".env") {
-    $envContent = Get-Content ".env"
+    $envContent = Get-Content ".env" -Encoding UTF8
     foreach ($line in $envContent) {
-        if ($line -match "MINIO_ROOT_USER=(.*)") { $MINIO_USER = $Matches[1].Trim() }
-        if ($line -match "MINIO_ROOT_PASSWORD=(.*)") { $MINIO_PASS = $Matches[1].Trim() }
+        if ($line -match "^MINIO_ROOT_USER=(.*)") { $MINIO_USER = $Matches[1].Trim() }
+        if ($line -match "^MINIO_ROOT_PASSWORD=(.*)") { $MINIO_PASS = $Matches[1].Trim() }
+        if ($line -match "^PF_BUCKET_PUBLIC=(.*)") { $PUBLIC_BUCKET = $Matches[1].Trim() }
+        if ($line -match "^PF_BUCKET_DIFF=(.*)") { $DIFF_BUCKET = $Matches[1].Trim() }
     }
 }
 
@@ -35,39 +41,28 @@ function Test-Check {
     }
 }
 
-# 1. Contenedores
-Test-Check "Container pf_airflow_webserver" { (docker ps -f name=pf_airflow_webserver -q).Length -gt 0 }
-Test-Check "Container pf_airflow_scheduler" { (docker ps -f name=pf_airflow_scheduler -q).Length -gt 0 }
-Test-Check "Container pf_minio" { (docker ps -f name=pf_minio -q).Length -gt 0 }
+# 1. Contenedores definidos en docker-compose.yml
+Test-Check "Container pf_streamlit" { (docker ps -f name=pf_streamlit -q).Length -gt 0 }
+Test-Check "Container pf_telegram_bot" { (docker ps -f name=pf_telegram_bot -q).Length -gt 0 }
 
-# 2. Airflow Import Errors
-Test-Check "Airflow List-Import-Errors is Clean" {
-    $errors = docker exec pf_airflow_scheduler airflow dags list-import-errors
-    if ($errors -match "No data found" -or $errors -match "No import errors found") { return $true }
-    else { 
-        Write-Host "`n$errors" -ForegroundColor Yellow
-        return $false 
-    }
+# 2. MinIO Buckets (en red compartida proyecto_auditoria_data_network)
+Test-Check "MinIO Buckets Exist ($PUBLIC_BUCKET, $DIFF_BUCKET)" {
+    $cmd = "mc alias set pf $MINIO_HOST $MINIO_USER $MINIO_PASS > /dev/null && mc ls pf/"
+    $buckets = docker run --rm --network $DOCKER_NETWORK --entrypoint /bin/sh minio/mc:latest -c "$cmd"
+    ($buckets -match $PUBLIC_BUCKET) -and ($buckets -match $DIFF_BUCKET)
 }
 
-# 3. MinIO Buckets
-Test-Check "MinIO Buckets Exist" {
-    $cmd = "mc alias set pf http://pf-minio:9000 $MINIO_USER $MINIO_PASS > /dev/null && mc ls pf/"
-    $buckets = docker run --rm --network datitos_nam_pf_default --entrypoint /bin/sh minio/mc:latest -c "$cmd"
-    ($buckets -match "nam-pf-raw") -and ($buckets -match "nam-pf-curated") -and ($buckets -match "nam-pf-qa") -and ($buckets -match "nam-pf-public")
-}
-
-# 4. Published Data
-Test-Check "At least one published bank exists (latest/)" {
-    $cmd = "mc alias set pf http://pf-minio:9000 $MINIO_USER $MINIO_PASS > /dev/null && mc ls pf/nam-pf-public/latest/"
-    $latest = docker run --rm --network datitos_nam_pf_default --entrypoint /bin/sh minio/mc:latest -c "$cmd"
+# 3. Published Data
+Test-Check "At least one published bank exists ($PUBLIC_BUCKET/latest/)" {
+    $cmd = "mc alias set pf $MINIO_HOST $MINIO_USER $MINIO_PASS > /dev/null && mc ls pf/$PUBLIC_BUCKET/latest/"
+    $latest = docker run --rm --network $DOCKER_NETWORK --entrypoint /bin/sh minio/mc:latest -c "$cmd"
     return ($latest.Length -gt 0)
 }
 
-# 5. Dashboard Accessibility
-Test-Check "Streamlit App Responding on :8501" {
+# 4. Dashboard Accessibility (docker-compose.yml maps 127.0.0.1:8505:8501)
+Test-Check "Streamlit App Responding on :8505" {
     try {
-        $response = Invoke-WebRequest -Uri "http://localhost:8501" -UseBasicParsing -TimeoutSec 5
+        $response = Invoke-WebRequest -Uri "http://localhost:8505" -UseBasicParsing -TimeoutSec 5
         return ($response.StatusCode -eq 200)
     } catch {
         return $false

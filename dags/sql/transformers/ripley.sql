@@ -130,7 +130,7 @@ processed_data AS (
 )
 SELECT 
     md5(concat('ripley', title, discount_text, COALESCE(day_unnested, ''), calculated_location_id)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(title, '^Restaurant(e)?\s+|\s+Restaurant(e)?$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'ripley' as bank_id,
     calculated_card_type as card_type_id,
     calculated_location_id as location_id,

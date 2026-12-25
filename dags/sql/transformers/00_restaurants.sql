@@ -12,8 +12,8 @@ SELECT DISTINCT
         ),
         '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i'
     ), ''), title) as title,
-    upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g'))) as normalized_name,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    normalize_restaurant_name(title) as normalized_name,
+    make_restaurant_id(title) as restaurant_id,
     -- Detectar si es cadena
     CASE 
         WHEN regexp_matches(upper(strip_accents(title)), '(MCDONALD|KFC|JUAN MAESTRO|CHINA WOK|WENDY|DOMINO|DUNKIN|SUSHI BLUES|VOLKA|YOGEN FRUZ|MELT|BURGER KING|DOGGIS|PAPA JOHN|PIZZA HUT|SUBWAY|TARRAGONA|LITTLE CAESAR|STARBUCKS|JUAN VALDE[ZS]|LOVDO|SAVORY|BOZZO|FORK|PEDRO JUAN|BOOST|POLLO STOP|FUKU MOCHI|BARRIO CHICKEN|MR PRETZEL|CHINA365|CHINA 365|JUST BURGER|TOMMY BEANS|PIZZA PIZZA|TACO BELL|BURGERBEEF|COPPELIA|MAMUT|MARLEY COFFEE|CASTANO|LEONIDAS|CARL.?S JR|LA FETE|BUFFET EXPRESS|BUFFALO WAFLES|BUFFALO WAFFLES|EMPORIO LA ROSA)') 
@@ -182,7 +182,7 @@ SELECT
         -- Dominó (con tilde) -> Completos. Domino (sin nada o con 's) -> Pizza
         WHEN first(title) ILIKE '%Dominó%' THEN 'Completos'
         WHEN first(title) ILIKE '%Domino%' THEN 'Pizza' -- Fallback 
-        WHEN regexp_matches(upper(strip_accents(first(title))), '(JUAN MAESTRO|SUBWAY|FUENTE SUIZA|LA SANGUCHERA del BARRIO|DANES|PEDRO JUAN)') THEN 'Sandwich'
+        WHEN regexp_matches(upper(strip_accents(first(title))), '(JUAN MAESTRO|SUBWAY|FUENTE SUIZA|LA SANGUCHERA DEL BARRIO|DANES|PEDRO JUAN)') THEN 'Sandwich'
         WHEN regexp_matches(upper(strip_accents(first(title))), '(DOGGIS)') THEN 'Completos'
         WHEN regexp_matches(upper(strip_accents(first(title))), '(SUSHI BLUES|CRUNCHY ROLLS|SAKURA|NIKARA SUSHI|MR SUSHI|MINAMI SUSHI|SUSHI RYGE|TAKOI|KOBO)') THEN 'Sushi'
         WHEN regexp_matches(upper(strip_accents(first(title))), '(KFC|POLLO STOP|BARRIO CHICKEN|BARRIO CHICK''EN|CHICKEN FACTORY|BLACK CHICKEN|TARRAGONA)') THEN 'Pollo'

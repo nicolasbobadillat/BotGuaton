@@ -97,7 +97,7 @@ processed_data AS (
 )
 SELECT 
     md5(concat('cencosud', title, discount_text, trim(location_split), unnested_day)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'cencosud' as bank_id,
     'cencosud_scotiabank' as card_type_id,
     COALESCE(
@@ -133,7 +133,7 @@ SELECT
     image_url,
     location_split as address,
     CASE 
-        WHEN m_num IS NOT NULL THEN last_day(CAST(COALESCE(NULLIF(y_val, ''), '2026') || '-' || m_num || '-01' AS DATE))
+        WHEN m_num IS NOT NULL THEN last_day(TRY_CAST(COALESCE(NULLIF(y_val, ''), CAST(year(CURRENT_DATE) AS VARCHAR)) || '-' || m_num || '-01' AS DATE))
         ELSE NULL
     END as expiration_date,
     scraped_at,

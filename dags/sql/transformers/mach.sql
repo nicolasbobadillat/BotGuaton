@@ -46,7 +46,7 @@ exploded_data AS (
 )
 SELECT 
     md5(concat('mach', title, discount_text, unnested_day, COALESCE(card_type, ''))) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(title), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'mach' as bank_id,
     CASE 
         WHEN card_type = 'credito' THEN 'mach_credito'

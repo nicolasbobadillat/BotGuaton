@@ -1,7 +1,10 @@
+import html
 import os
 import json
 import logging
 import requests
+
+MAX_TELEGRAM_MESSAGE_LEN = 4096
 
 try:
     from dotenv import load_dotenv
@@ -43,9 +46,19 @@ def send_alert(message: str, level: str = "ERROR", context: dict = None):
     channel = channel.lower()
     
     # Enrich message with context if provided
+    use_html = "</b>" in message
     full_message = f"[{level}] {message}"
     if context:
-        full_message += f"\nContext: {json.dumps(context, indent=2)}"
+        ctx_str = json.dumps(context, indent=2, ensure_ascii=False)
+        if use_html:
+            ctx_str = f"<pre>{html.escape(ctx_str)}</pre>"
+        full_message += f"\nContext: {ctx_str}"
+
+    if len(full_message) > MAX_TELEGRAM_MESSAGE_LEN:
+        suffix = "\n...[truncated]"
+        if use_html and "<pre>" in full_message:
+            suffix = "\n...[truncated]</pre>"
+        full_message = full_message[: MAX_TELEGRAM_MESSAGE_LEN - len(suffix)] + suffix
 
     if channel == "telegram":
         if token and chat_id:
@@ -55,7 +68,7 @@ def send_alert(message: str, level: str = "ERROR", context: dict = None):
                     "chat_id": chat_id,
                     "text": full_message,
                 }
-                if "</b>" in full_message:
+                if use_html:
                     payload["parse_mode"] = "HTML"
                 response = requests.post(url, json=payload, timeout=10)
                 response.raise_for_status()

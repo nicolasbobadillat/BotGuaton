@@ -47,7 +47,12 @@ INSERT INTO dim_restaurants (restaurant_id, name, normalized_name, category) VAL
     (md5('MUUGRILL'), 'Muu grill', 'MUUGRILL', 'Restaurante'),
     (md5('THETEARAPYHOUSE'), 'The Tearapy House', 'THETEARAPYHOUSE', 'Restaurante'),
     (md5('CASTANO'), 'Castaño', 'CASTANO', 'Antojo'),
-    (md5('CAFEFIKA'), 'Café FIKA', 'CAFEFIKA', 'Antojo')
+    (md5('CAFEFIKA'), 'Café FIKA', 'CAFEFIKA', 'Antojo'),
+    (md5('BARRIOCHICKEN'), 'Barrio Chicken', 'BARRIOCHICKEN', 'Antojo'),
+    (md5('MARLEYCOFFEE'), 'Marley Coffee', 'MARLEYCOFFEE', 'Antojo'),
+    (md5('PAPAJOHNS'), 'Papa Johns', 'PAPAJOHNS', 'Antojo'),
+    (md5('MAMUT'), 'Mamut', 'MAMUT', 'Antojo'),
+    (md5('COPPELIA'), 'Coppelia', 'COPPELIA', 'Antojo')
 ON CONFLICT DO NOTHING;
 
 -- 3b. Insertar Antojos manuales Ripley (Castaño y Café FIKA)
@@ -79,33 +84,10 @@ VALUES
     (md5('ripley_coppelia_40_jueves'), md5('COPPELIA'), 'ripley', 'ripley_credito', 'all', 'Jueves', 40, DATE '2026-04-30', 'Manual Insert', strftime(current_timestamp,'%B'), current_timestamp::VARCHAR, false, false, false, true, false, false, false, 'https://www.bancoripley.cl/beneficios-y-promociones')
 ON CONFLICT (offer_id) DO NOTHING;
 
--- Falabella manual inserts for Mamma Gaucha and La Piazzzzza (Expirados al 2026-07-31)
--- INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, expiration_date, conditions, valid_month, scraped_at,
---     d_lunes, d_martes, d_miercoles, d_jueves, d_viernes, d_sabado, d_domingo, source_url)
--- VALUES
---     (md5('falabella_mamma_gaucha_40_viernes'), md5('MAMMAGAUCHA'), 'falabella', 'falabella_cmr', 'all', 'Viernes', 40, DATE '2026-07-31', 'Manual Insert', strftime(current_timestamp,'%B'), current_timestamp::VARCHAR, false, false, false, false, true, false, false, 'https://www.bancofalabella.cl/descuentos/detalle/mamma-gaucha-coyhaique'),
---     (md5('falabella_la_piazzzzza_40_todos'), md5('LAPIAZZZZZA'), 'falabella', 'falabella_cmr', 'all', 'Todos los días', 40, DATE '2026-07-31', 'Manual Insert', strftime(current_timestamp,'%B'), current_timestamp::VARCHAR, true, true, true, true, true, true, true, 'https://www.bancofalabella.cl/descuentos')
--- ON CONFLICT (offer_id) DO NOTHING;
-
--- 4. Insertar ofertas del usuario
---    Estas ofertas complementan lo que el scraper captura (días/ubicaciones extra)
--- INSERT INTO fact_offers (offer_id, restaurant_id, bank_id, card_type_id, location_id, valid_days, discount_pct, address, conditions, valid_month, scraped_at)
---    -- End of manual offers
---
--- ON CONFLICT (offer_id) DO UPDATE SET
---     valid_days = excluded.valid_days,
---     address = excluded.address,
---     bank_id = excluded.bank_id,
---     card_type_id = excluded.card_type_id,
---     location_id = excluded.location_id,
---     discount_pct = excluded.discount_pct;
-
--- 5. Set custom category overrides
-
--- 6. Instagram handles (poblado manualmente, automatizable después)
-UPDATE dim_restaurants SET instagram = '@domingabistro' WHERE normalized_name = 'DOMINGA BISTRO';
-UPDATE dim_restaurants SET instagram = '@tigrebravocl' WHERE normalized_name = 'TIGRE BRAVO';
+-- 4. Instagram handles (poblado manualmente, automatizable después)
+UPDATE dim_restaurants SET instagram = '@domingabistro' WHERE normalized_name = 'DOMINGABISTRO';
+UPDATE dim_restaurants SET instagram = '@tigrebravocl' WHERE normalized_name = 'TIGREBRAVO';
 UPDATE dim_restaurants SET instagram = '@vapianocl' WHERE normalized_name = 'VAPIANO';
-UPDATE dim_restaurants SET instagram = '@muugrillcl' WHERE normalized_name = 'MUU GRILL';
-UPDATE dim_restaurants SET instagram = '@caobabarcl' WHERE normalized_name = 'CAOBA BAR';
+UPDATE dim_restaurants SET instagram = '@muugrillcl' WHERE normalized_name = 'MUUGRILL';
+UPDATE dim_restaurants SET instagram = '@caobabarcl' WHERE normalized_name = 'CAOBABAR';
 UPDATE dim_restaurants SET instagram = '@pistachocl' WHERE normalized_name = 'PISTACHO';

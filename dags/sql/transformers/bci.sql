@@ -172,7 +172,7 @@ WITH processed_data AS (
 )
 SELECT 
     md5(concat('bci', clean_title, discount_text, COALESCE(dl.location_id, 'stgo'), unnested_day)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'bci' as bank_id,
     CASE 
         -- Priorizar tipos específicos detectados en condiciones o por el scraper

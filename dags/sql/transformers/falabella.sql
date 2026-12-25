@@ -127,7 +127,7 @@ exploded_falabella AS (
 processed_falabella AS (
     SELECT 
         *,
-        md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as calculated_restaurant_id,
+        make_restaurant_id(title) as calculated_restaurant_id,
         COALESCE(
             CAST(NULLIF(regexp_extract(coalesce(discount_pct, ''), '(\d+)', 1), '') AS INTEGER),
             CAST(NULLIF(regexp_extract(coalesce(discount_details, ''), '(\d{1,2})\s*%', 1), '') AS INTEGER),
@@ -148,7 +148,7 @@ processed_falabella AS (
         -- Parsing expiration_date from Spanish text (e.g., "28 de febrero de 2026")
         CASE 
             WHEN regexp_matches(validity, '(?i)\d+\s+de\s+[a-z]+\s+de\s+\d+') THEN
-                CAST(
+                TRY_CAST(
                     regexp_extract(validity, '(?i)(\d+)\s+de\s+([a-z]+)\s+de\s+(\d+)', 3) || '-' ||
                     CASE lower(strip_accents(regexp_extract(validity, '(?i)(\d+)\s+de\s+([a-z]+)\s+de\s+(\d+)', 2)))
                         WHEN 'enero' THEN '01'

@@ -96,7 +96,7 @@ processed_data AS (
 )
 SELECT 
     md5(concat('bancosecurity', title, discount_text, COALESCE(location, 'all'), unnested_day, resolved_card_type)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(title, '\s*-\s*Banca Joven\s*$', '', 'i'), '\s*-\s*Justo\s*$', '', 'i'), '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(regexp_replace(regexp_replace(title, '\s*-\s*Banca Joven\s*$', '', 'i'), '\s*-\s*Justo\s*$', '', 'i')) as restaurant_id,
     'bancosecurity' as bank_id,
     resolved_card_type as card_type_id,
     COALESCE(

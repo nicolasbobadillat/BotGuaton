@@ -127,4 +127,5 @@ with DAG(
 
     end = EmptyOperator(task_id="end")
 
-    start >> compute_diff >> upload_report >> audit >> end
+    start >> compute_diff >> upload_report >> [audit, end]
+    audit >> end

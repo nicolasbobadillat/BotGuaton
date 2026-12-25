@@ -103,7 +103,7 @@ processed_bch AS (
 )
 SELECT 
     md5(concat('bancochile', clean_title, discount_text, conditions, single_location, day_exploded)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(regexp_replace(regexp_replace(clean_title, '^Disfruta de tu beneficio en ', '', 'i'), '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'), '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(clean_title) as restaurant_id,
     'bancochile' as bank_id,
     CASE 
         WHEN conditions ILIKE '%Visa Infinite%' THEN 'bancochile_infinite'

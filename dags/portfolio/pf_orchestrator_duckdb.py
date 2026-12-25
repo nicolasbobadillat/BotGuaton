@@ -11,6 +11,7 @@ if _portfolio_root not in sys.path:
     sys.path.insert(0, _portfolio_root)
 
 from airflow import DAG
+from airflow.operators.empty import EmptyOperator
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.operators.python import PythonOperator
 
@@ -179,9 +180,14 @@ with DAG(
         },
     )
 
+    pipeline_status_gate = EmptyOperator(
+        task_id="pipeline_status_gate",
+        trigger_rule="all_success",
+    )
+
     trigger_scrape >> trigger_duckdb >> trigger_diff_duckdb
 
     for t in [trigger_scrape, trigger_duckdb, trigger_diff_duckdb]:
         t >> notify_failure
 
-    trigger_diff_duckdb >> generate_verification_reports >> trigger_publish_ops >> generate_ops_report
+    trigger_diff_duckdb >> generate_verification_reports >> trigger_publish_ops >> [generate_ops_report, pipeline_status_gate]

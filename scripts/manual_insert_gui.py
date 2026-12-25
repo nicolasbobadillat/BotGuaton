@@ -142,78 +142,13 @@ class RequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed_path = urlparse(self.path)
         
-        # 1. Handle DELETE / RESTORE action
+        # 1. Reject GET on /delete (mutating action requires POST)
         if parsed_path.path == '/delete':
-            params = parse_qs(parsed_path.query)
-            offer_id = params.get('offer_id', [''])[0]
-            action_type = params.get('type', [''])[0]
-            bank_id = params.get('bank_id', [''])[0]
-            name = params.get('name', [''])[0]
-            category = params.get('category', ['Restaurante'])[0]
-            cuisine_type = params.get('cuisine_type', ['General'])[0]
-            discount_pct = params.get('discount_pct', ['0'])[0]
-            expiration_date = params.get('expiration_date', [''])[0]
-            
-            if offer_id:
-                try:
-                    discount_pct_int = int(discount_pct)
-                except (ValueError, TypeError):
-                    discount_pct_int = 0
-
-                safe_offer_id = sanitize_sql_string(offer_id)
-                status_msg = ""
-                with OVERRIDES_LOCK:
-                    if action_type == "restore":
-                        delete_manual_offer_sql(offer_id)
-                        status_msg = f"Cambios revertidos para '{name}'."
-                    elif action_type == "manual":
-                        delete_manual_offer_sql(offer_id)
-                        status_msg = f"Oferta manual '{name}' eliminada con éxito."
-                    else:
-                        delete_manual_offer_sql(offer_id)
-
-                        meta_payload = {
-                            "offer_id": offer_id,
-                            "type": "delete",
-                            "name": name,
-                            "bank_id": bank_id,
-                            "category": category,
-                            "cuisine_type": cuisine_type,
-                            "discount_pct": discount_pct_int,
-                            "expiration_date": expiration_date if expiration_date else None,
-                            "days": []
-                        }
-                        meta_json = json.dumps(meta_payload, ensure_ascii=False)
-
-                        sql_block = f"""-- [GUI_START_delete_{offer_id}]
--- META: {meta_json}
-DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
--- [GUI_END_delete_{offer_id}]
-"""
-                        with open(OVERRIDES_PATH, 'a', encoding='utf-8') as f:
-                            f.write("\n" + sql_block)
-                        status_msg = f"Oferta '{name}' excluida."
-
-                    print("Applying override change. Re-consolidating database...")
-                    result = subprocess.run(
-                        [sys.executable, RUN_V2_PATH],
-                        capture_output=True,
-                        text=True,
-                        encoding='utf-8'
-                    )
-                if result.returncode == 0:
-                    status_msg += " Base de datos consolidada."
-                    status = "success"
-                else:
-                    status_msg += f" ADVERTENCIA: La consolidación falló: {result.stderr[:200]}"
-                    status = "error"
-            else:
-                status_msg = "ID de oferta no válido."
-                status = "error"
-                
-            self.send_response(303)
-            self.send_header('Location', f'/?status={status}&message={quote(status_msg)}&bank_id={bank_id}')
+            self.send_response(405)
+            self.send_header('Allow', 'POST')
+            self.send_header('Content-type', 'text/plain; charset=utf-8')
             self.end_headers()
+            self.wfile.write(b"Method Not Allowed: use POST /delete")
             return
 
         # 2. Get Offers (AJAX API)
@@ -1241,16 +1176,16 @@ DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
                         if (o.status === 'deleted') subStatus = "Eliminado";
                         
                         let actionButtons = '';
+                        const escapeJson = JSON.stringify(o).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&quot;');
                         if (o.status === 'deleted') {{
-                            actionButtons = `<a class="btn-action btn-restore" href="/delete?offer_id=${{o.offer_id}}&type=restore&bank_id=${{bankId}}&name=${{encodeURIComponent(o.name)}}">Restaurar</a>`;
+                            actionButtons = `<button type="button" class="btn-action btn-restore" onclick='deleteOrRestoreOffer(${{escapeJson}}, "restore", false)'>Restaurar</button>`;
                         }} else {{
-                            const escapeJson = JSON.stringify(o).replace(/'/g, "\\'");
                             actionButtons = `
-                                <button class="btn-action btn-edit" onclick='editOffer(${{escapeJson}})'>Editar</button>
+                                <button type="button" class="btn-action btn-edit" onclick='editOffer(${{escapeJson}})'>Editar</button>
                             `;
                             const delType = (o.status === 'manual') ? 'manual' : 'scraped';
                             actionButtons += `
-                                <a class="btn-action btn-delete" href="/delete?offer_id=${{o.offer_id}}&type=${{delType}}&bank_id=${{bankId}}&name=${{encodeURIComponent(o.name)}}&category=${{o.category}}&cuisine_type=${{o.cuisine_type || 'General'}}&discount_pct=${{o.discount_pct}}&expiration_date=${{o.expiration_date || ''}}" onclick="return confirm('¿Seguro que deseas eliminar esta oferta?')">Eliminar</a>
+                                <button type="button" class="btn-action btn-delete" onclick='deleteOrRestoreOffer(${{escapeJson}}, "${{delType}}", true)'>Eliminar</button>
                             `;
                         }}
                         
@@ -1474,7 +1409,9 @@ DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
                         }}
                     }}
                 }} else {{
-                    alert('Error al guardar cambios.');
+                    res.text().then(errText => {{
+                        alert('Error al guardar cambios: ' + (errText || res.statusText));
+                    }});
                     btn.disabled = false;
                     btn.textContent = "Guardar";
                 }}
@@ -1487,16 +1424,53 @@ DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
             }});
         }}
 
+        function showStatusAlert(statusType, msg) {{
+            const alertDiv = document.getElementById('status-alert');
+            alertDiv.style.display = 'block';
+            alertDiv.className = 'alert alert-' + statusType;
+            alertDiv.textContent = msg;
+        }}
+
+        function deleteOrRestoreOffer(offer, actionType, requireConfirm) {{
+            if (requireConfirm && !confirm('¿Seguro que deseas eliminar esta oferta?')) {{
+                return;
+            }}
+            const bodyParams = new URLSearchParams();
+            bodyParams.append('offer_id', offer.offer_id || '');
+            bodyParams.append('type', actionType);
+            bodyParams.append('bank_id', offer.bank_id || document.getElementById('filter_bank_id').value || '');
+            bodyParams.append('name', offer.name || '');
+            bodyParams.append('category', offer.category || 'Restaurante');
+            bodyParams.append('cuisine_type', offer.cuisine_type || 'General');
+            bodyParams.append('discount_pct', offer.discount_pct != null ? String(offer.discount_pct) : '0');
+            bodyParams.append('expiration_date', offer.expiration_date || '');
+
+            fetch('/delete', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/x-www-form-urlencoded' }},
+                body: bodyParams.toString()
+            }})
+            .then(res => res.json().then(data => ({{ ok: res.ok, data }})))
+            .then(({{ ok, data }}) => {{
+                showStatusAlert(data.status || (ok ? 'success' : 'error'), data.message || 'Operación completada.');
+                const activeBank = data.bank_id || offer.bank_id || document.getElementById('filter_bank_id').value;
+                if (activeBank) {{
+                    loadOffers(activeBank);
+                }}
+            }})
+            .catch(err => {{
+                showStatusAlert('error', 'Error de conexión al procesar la solicitud.');
+                console.error(err);
+            }});
+        }}
+
         const urlParams = new URLSearchParams(window.location.search);
         const status = urlParams.get('status');
         const message = urlParams.get('message');
         const bankId = urlParams.get('bank_id');
         
         if (status && message) {{
-            const alertDiv = document.getElementById('status-alert');
-            alertDiv.style.display = 'block';
-            alertDiv.className = 'alert alert-' + status;
-            alertDiv.textContent = decodeURIComponent(message);
+            showStatusAlert(status, decodeURIComponent(message));
         }}
         
         if (bankId) {{
@@ -1516,7 +1490,99 @@ DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
             
     def do_POST(self):
         parsed_path = urlparse(self.path)
-        
+
+        # 0. Handle DELETE / RESTORE action (POST)
+        if parsed_path.path == '/delete':
+            bank_id = ''
+            try:
+                content_length = int(self.headers.get('Content-Length', 0))
+                post_data = self.rfile.read(content_length).decode('utf-8')
+                params = parse_qs(post_data)
+                offer_id = params.get('offer_id', [''])[0].strip()
+                action_type = params.get('type', [''])[0].strip()
+                bank_id = params.get('bank_id', [''])[0].strip()
+                name = params.get('name', [''])[0].strip()
+                category = params.get('category', ['Restaurante'])[0].strip()
+                cuisine_type = params.get('cuisine_type', ['General'])[0].strip()
+                discount_pct = params.get('discount_pct', ['0'])[0].strip()
+                expiration_date = params.get('expiration_date', [''])[0].strip()
+
+                if not offer_id:
+                    payload = {"status": "error", "message": "ID de oferta no válido.", "bank_id": bank_id}
+                    self.send_response(400)
+                    self.send_header('Content-type', 'application/json; charset=utf-8')
+                    self.end_headers()
+                    self.wfile.write(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
+                    return
+
+                try:
+                    discount_pct_int = int(discount_pct)
+                except (ValueError, TypeError):
+                    discount_pct_int = 0
+
+                safe_offer_id = sanitize_sql_string(offer_id)
+                status_msg = ""
+                with OVERRIDES_LOCK:
+                    if action_type == "restore":
+                        delete_manual_offer_sql(offer_id)
+                        status_msg = f"Cambios revertidos para '{name}'."
+                    elif action_type == "manual":
+                        delete_manual_offer_sql(offer_id)
+                        status_msg = f"Oferta manual '{name}' eliminada con éxito."
+                    else:
+                        delete_manual_offer_sql(offer_id)
+
+                        meta_payload = {
+                            "offer_id": offer_id,
+                            "type": "delete",
+                            "name": name,
+                            "bank_id": bank_id,
+                            "category": category,
+                            "cuisine_type": cuisine_type,
+                            "discount_pct": discount_pct_int,
+                            "expiration_date": expiration_date if expiration_date else None,
+                            "days": []
+                        }
+                        meta_json = json.dumps(meta_payload, ensure_ascii=False)
+
+                        sql_block = f"""-- [GUI_START_delete_{offer_id}]
+-- META: {meta_json}
+DELETE FROM fact_offers WHERE offer_id = '{safe_offer_id}';
+-- [GUI_END_delete_{offer_id}]
+"""
+                        with open(OVERRIDES_PATH, 'a', encoding='utf-8') as f:
+                            f.write("\n" + sql_block)
+                        status_msg = f"Oferta '{name}' excluida."
+
+                    print("Applying override change. Re-consolidating database...")
+                    result = subprocess.run(
+                        [sys.executable, RUN_V2_PATH],
+                        capture_output=True,
+                        text=True,
+                        encoding='utf-8',
+                        errors='replace',
+                    )
+                if result.returncode == 0:
+                    status_msg += " Base de datos consolidada."
+                    status = "success"
+                    http_code = 200
+                else:
+                    detail = (result.stderr or result.stdout or f"exit code {result.returncode}").strip()[:300]
+                    status_msg += f" ERROR: La consolidación falló: {detail}"
+                    status = "error"
+                    http_code = 500
+            except Exception as e:
+                status_msg = f"Error al procesar eliminación: {e}"
+                status = "error"
+                http_code = 500
+
+            payload = {"status": status, "message": status_msg, "bank_id": bank_id}
+            self.send_response(http_code)
+            self.send_header('Content-type', 'application/json; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
+            return
+
         # 1. Update Restaurant Category Endpoint
         if parsed_path.path == '/update_restaurant_category':
             try:
@@ -1567,10 +1633,12 @@ UPDATE dim_restaurants SET category = '{sanitize_sql_string(category)}', cuisine
                         [sys.executable, RUN_V2_PATH],
                         capture_output=True,
                         text=True,
-                        encoding='utf-8'
+                        encoding='utf-8',
+                        errors='replace',
                     )
                 if result.returncode != 0:
-                    raise RuntimeError(f"Consolidación falló: {result.stderr[:200]}")
+                    detail = (result.stderr or result.stdout or f"exit code {result.returncode}").strip()[:300]
+                    raise RuntimeError(f"Consolidación falló: {detail}")
 
                 self.send_response(200)
                 self.send_header('Content-type', 'text/plain')
@@ -1768,6 +1836,7 @@ INSERT INTO fact_offers (
                             f.write(new_content)
 
                     status_msg = f"Oferta para '{name}' guardada correctamente."
+                    redirect_status = "success"
 
                     # Optional Pipeline Run
                     if run_pipeline:
@@ -1776,15 +1845,18 @@ INSERT INTO fact_offers (
                             [sys.executable, RUN_V2_PATH],
                             capture_output=True,
                             text=True,
-                            encoding='utf-8'
+                            encoding='utf-8',
+                            errors='replace',
                         )
                         if result.returncode == 0:
                             status_msg += " Base de datos consolidada con éxito."
                         else:
-                            status_msg += f" ADVERTENCIA: La consolidación falló: {result.stderr[:200]}"
-                
+                            detail = (result.stderr or result.stdout or f"exit code {result.returncode}").strip()[:300]
+                            status_msg += f" ERROR: La consolidación falló: {detail}"
+                            redirect_status = "error"
+
                 self.send_response(303)
-                self.send_header('Location', f'/?status=success&message={quote(status_msg)}&bank_id={bank_id}')
+                self.send_header('Location', f'/?status={redirect_status}&message={quote(status_msg)}&bank_id={bank_id}')
                 self.end_headers()
                 
             except Exception as e:

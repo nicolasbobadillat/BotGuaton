@@ -45,7 +45,7 @@ exploded_data AS (
 )
 SELECT 
     md5(concat('coopeuch', title, discount_text, unnested_day)) as offer_id,
-    md5(upper(trim(regexp_replace(strip_accents(regexp_replace(title, '\s*-\s*Descuento.*', '', 'i')), '[^a-zA-Z0-9]', '', 'g')))) as restaurant_id,
+    make_restaurant_id(title) as restaurant_id,
     'coopeuch' as bank_id,
     'coopeuch_general' as card_type_id,
     'all' as location_id,

@@ -7,6 +7,26 @@
 INSTALL httpfs; LOAD httpfs;
 INSTALL json; LOAD json;
 
+-- Canonical restaurant normalization macros (shared across 00_restaurants.sql and all bank transformers)
+CREATE OR REPLACE MACRO normalize_restaurant_name(raw_name) AS (
+    upper(trim(regexp_replace(
+        strip_accents(
+            regexp_replace(
+                regexp_replace(
+                    regexp_replace(raw_name, '^Disfruta de tu beneficio en ', '', 'i'),
+                    '\s*-\s*Descuento.*| - \d+% dcto', '', 'i'
+                ),
+                '^Restaurant(e)?\s+|\s+Restaurant(e)?$|^Pasteleria\s+|\s+Pasteleria$|^Heladeria\s+|\s+Heladeria$', '', 'i'
+            )
+        ),
+        '[^a-zA-Z0-9]', '', 'g'
+    )))
+);
+
+CREATE OR REPLACE MACRO make_restaurant_id(raw_name) AS (
+    md5(normalize_restaurant_name(raw_name))
+);
+
 -- 1. LIMPIAR TABLAS (OPCIONAL/COMENTADO PARA PERSISTENCIA)
 -- DROP TABLE IF EXISTS fact_offers;
 -- DROP TABLE IF EXISTS dim_card_types;
@@ -123,7 +143,6 @@ INSERT INTO dim_locations VALUES
 ('requ', 'Requínoa', 'O''Higgins'),
 ('chil', 'Chillán', 'Ñuble'),
 ('copa', 'Copiapó', 'Atacama'),
-('coyh', 'Coyhaique', 'Aysén'),
 ('puch', 'Puchuncaví', 'Valparaíso'),
 ('cach', 'Cachagua', 'Valparaíso'),
 ('lran', 'Lago Ranco', 'Los Ríos'),
